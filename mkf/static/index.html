@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-Key LLM Failover</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <h1>Failover Chat</h1>
+      <div class="top-actions">
+        <button id="keys-btn" class="btn" data-action="open-drawer" aria-label="Open key manager"></button>
+        <button id="new-btn" class="btn" data-action="new-chat">New chat</button>
+      </div>
+    </header>
+
+    <main id="chat" aria-live="polite"><div id="messages"></div></main>
+
+    <footer class="composer">
+      <div class="box">
+        <textarea id="input" rows="1" aria-label="Message" placeholder="Message the pool. Enter to send, Shift+Enter for a new line."></textarea>
+        <button id="send-btn" class="btn primary" data-action="send">Send</button>
+      </div>
+      <p class="note">Chat history and keys are stored in this browser (localStorage) and never leave your computer except to reach your providers.</p>
+    </footer>
+  </div>
+
+  <div id="drawer-root" class="backdrop hidden">
+    <aside class="drawer" role="dialog" aria-label="Key pool manager">
+      <header class="drawer-head">
+        <div><h2>Key pool</h2><p class="muted">Tried top to bottom. A failing key hands over to the next one.</p></div>
+        <button class="btn" data-action="close-drawer">Close</button>
+      </header>
+      <div class="drawer-body">
+        <p class="notice">Keys are saved in this browser&rsquo;s localStorage and sent only to this local app, which forwards them to the providers you configure. Keys in <code>.env.local</code> stay on the server.</p>
+        <div class="toolbar">
+          <button class="btn primary" data-action="add">Add key</button>
+          <button class="btn" data-action="bulk">Bulk add</button>
+          <button class="btn" data-action="reset-all">Reset cooldowns and statuses</button>
+          <button class="btn" data-action="demo">Load demo pool</button>
+        </div>
+        <div class="toolbar small">
+          <label>Cooldown after a rate limit <input id="cooldown" type="number" min="1" class="short"> s</label>
+          <span class="muted">(a Retry-After header takes precedence)</span>
+        </div>
+        <div class="toolbar small">
+          <button class="btn" data-action="export">Export JSON</button>
+          <label><input id="exclude-secrets" type="checkbox" checked> Exclude API keys</label>
+          <button class="btn push" data-action="import">Import JSON</button>
+        </div>
+        <ul id="d-msgs" class="notice hidden"></ul>
+        <div id="d-form"></div>
+        <ol id="d-list" class="keys"></ol>
+      </div>
+    </aside>
+  </div>
+  <input id="import-file" type="file" accept="application/json,.json" hidden>
+
+  <script src="/static/lib.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
