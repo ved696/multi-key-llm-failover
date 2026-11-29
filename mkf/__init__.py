@@ -1,3 +1,3 @@
-"""Multi-Key LLM Failover: one chat, many API keys, automatic failover."""
+"""Vedant AI Gateway: local chat, provider failover, and usage analytics."""
 
-__version__ = "1.0.0"
+__version__ = "1.3.0"

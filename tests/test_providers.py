@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mkf.models import UpstreamError
 from mkf.pool import normalize_entry
 from mkf.router import run_with_failover
-from mkf.providers import stream_anthropic, stream_openai_compatible
+from mkf.providers import list_models, stream_anthropic, stream_openai_compatible
 
 SEEN = []
 
@@ -27,6 +27,18 @@ class Fake(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        SEEN.append({"path": self.path, "auth": self.headers.get("Authorization"), "xkey": self.headers.get("x-api-key")})
+        if self.path.startswith("/ok/models"):
+            self.reply(200, json.dumps({"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/text-embedding-004"},
+                                                  {"id": "gpt-4o-mini"}, {"id": "whisper-1"}]}).encode())
+        elif self.path.startswith("/a-ok/v1/models"):
+            self.reply(200, json.dumps({"data": [{"id": "claude-haiku-5-5"}, {"id": "claude-sonnet-5-5"}]}).encode())
+        elif self.path.startswith("/badkey/models"):
+            self.reply(401, b'{"error":{"message":"Invalid key"}}')
+        else:
+            self.reply(404, b"{}")
 
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -92,7 +104,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(SEEN[0]["path"], "/ok/chat/completions")
         self.assertEqual(SEEN[0]["auth"], "Bearer sk-live-SECRETSECRET")
         self.assertTrue(SEEN[0]["payload"]["stream"])
-        self.assertTrue(SEEN[0]["ua"].startswith("MultiKeyFailover"))
+        self.assertTrue(SEEN[0]["ua"].startswith("VedantAIGateway"))
 
     def test_429_carries_retry_after(self):
         e = self.err(stream_openai_compatible, entry("limit"))
@@ -118,6 +130,20 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(SEEN[0]["path"], "/a-ok/v1/messages")
         self.assertEqual(SEEN[0]["xkey"], "sk-live-SECRETSECRET")
         self.assertEqual(self.err(stream_anthropic, entry("a-overload", "anthropic")).status, 529)
+
+    def test_list_models_openai_style_filters_and_strips_prefix(self):
+        SEEN.clear()
+        models = list_models(entry("ok"))
+        self.assertEqual(models, ["gemini-3.8-flash", "gpt-4o-mini"])  # prefix stripped, embedding/whisper hidden
+        self.assertEqual(SEEN[0]["auth"], "Bearer sk-live-SECRETSECRET")
+
+    def test_list_models_anthropic_and_errors(self):
+        SEEN.clear()
+        self.assertEqual(list_models(entry("a-ok", "anthropic")), ["claude-haiku-5-5", "claude-sonnet-5-5"])
+        self.assertEqual(SEEN[0]["xkey"], "sk-live-SECRETSECRET")
+        with self.assertRaises(UpstreamError) as ctx:
+            list_models(entry("badkey"))
+        self.assertEqual(ctx.exception.status, 401)
 
     def test_full_failover_over_real_http_never_leaks_the_key(self):
         pool = [entry("limit", label="Limited", priority=1), entry("quota", label="Quota", priority=2),

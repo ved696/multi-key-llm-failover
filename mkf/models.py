@@ -44,9 +44,9 @@ class KeyEntry:
     failovers: int = 0
     source: str = "browser"  # "env" keys keep their secret on the server
 
-    def patch(self) -> dict:
+    def patch(self, include_model: bool = False) -> dict:
         """Status fields the browser merges back into its saved pool."""
-        return {
+        patch = {
             "id": self.id,
             "status": self.status,
             "cooldownUntil": self.cooldown_until,
@@ -57,6 +57,9 @@ class KeyEntry:
                 "failovers": self.failovers,
             },
         }
+        if include_model:
+            patch["model"] = self.model
+        return patch
 
     def to_dict(self, include_secret: bool = True) -> dict:
         d = self.patch()

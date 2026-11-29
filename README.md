@@ -1,31 +1,52 @@
-# Multi-Key LLM Failover Chat (Python)
+# Vedant AI Gateway
 
-One chat window, many API keys. Add 5 to 10+ keys across OpenAI-compatible endpoints, OpenRouter, Groq, Gemini, Anthropic or your own base URL. When a key is rate-limited, out of quota or temporarily failing, the app switches to the next healthy key and **continues the same conversation with the full history**.
+An original local-first desktop app for chatting with several model providers, switching keys when a provider fails, and tracking usage on this PC. When a key is rate-limited, out of quota or temporarily failing, the app switches to the next healthy key and **continues the same conversation with the full history**.
 
 Pure Python 3.9+ (standard library; `certifi` only for HTTPS certificates). No Node.js, no build step, and it packages into a single executable with PyInstaller.
 
-## Run it
+## Get the app (Windows)
+
+Download `VedantAIGateway-windows.zip` from the [latest release](../../releases/latest), extract it, and double-click **VedantAIGateway.exe**. It opens in its own window; closing the window quits it. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
+
+Your keys and chats stay saved between launches. If the app window cannot open (for example the Microsoft WebView2 runtime is missing), it opens in your browser instead and shows a **Quit** button.
+
+## Run it from source (any OS)
 
 ```bash
-python app.py            # opens http://127.0.0.1:8765
+pip install -r requirements.txt
+python app.py              # app window on Windows, browser elsewhere
+python app.py --browser    # force the browser
 ```
 
-Options: `--port 9000`, `--no-browser`. The port is fixed on purpose: browsers store your keys and chat per address, so changing the port shows an empty app.
+Options: `--port 9000`, `--no-browser` (server only). The port is fixed on purpose: the app keeps your keys and chat per address, so changing the port shows an empty app.
 
-1. Click **Try the demo pool** to see failover with no real keys, or **Add API keys**.
-2. In the key manager: add, bulk add, reorder (Up/Down), enable/disable, **Test**, edit, delete.
-3. Chat. Each answer shows which key answered, and a banner when a failover happened.
+## Adding keys: just paste them
 
-## Build a standalone executable
+1. Click **Add API keys** and paste your key (or several, one per line). The app recognises the provider from the key itself (Google Gemini including the newer `AQ.` keys, OpenAI, Anthropic, Groq, OpenRouter, xAI, Cerebras), asks that provider which models the key can use, and picks a good current one. You never type a URL or a model name.
+2. Keys that several providers share (a plain `sk-...`) are never guessed, so a key is never sent to the wrong company. Open **Options** and choose the provider.
+3. If a provider retires a model later, the app notices, picks a current model automatically and carries on; the answer shows a short notice.
+4. **Test** on a key shows the model's actual reply. **Delete all keys** clears the list. **Try the demo pool** adds fake keys (once) to see failover without real credentials.
+5. Key manager extras: bulk add, reorder (Up/Down), enable/disable, edit (with *Find models*), import/export JSON.
+6. Chat. Each answer shows which key answered, and a banner when a failover happened.
 
-PyInstaller builds for the OS it runs on, so build once per platform (Windows `.exe`, macOS, Linux).
+## Build the app yourself
+
+PyInstaller builds for the OS it runs on, so build once per platform.
 
 ```bash
 pip install -r requirements-dev.txt
-python build.py          # -> dist/MultiKeyFailover  (.exe on Windows)
+python build.py          # Windows: dist/VedantAIGateway.exe
 ```
 
-The result is one file (about 8 MB on Linux). Double-click it or run it from a terminal; a console window shows the URL and closing it quits the app. Optional server-side keys go in a `.env.local` file **next to the executable**. The included GitHub workflow builds all three platforms and uploads them as artifacts.
+The included GitHub workflow builds Windows and macOS packages and runs automated tests on pushes and pull requests.
+
+To publish downloadable builds, push a version tag such as `v1.0.0`. The release workflow builds the Windows `.exe` and macOS app bundle, runs the Python tests, and attaches platform archives to a GitHub Release.
+
+## Connect another app through the local API
+
+The app exposes an OpenAI-compatible API at `http://127.0.0.1:8765/v1`. Create `.env.local` next to the app by copying `.env.example`, replace the provider key examples with your own, and set `LLM_GATEWAY_API_KEY` to a long private value. In the other app, use that URL as its OpenAI base URL and the gateway key as its API key. Use a model shown by `GET /v1/models`; use `auto` to let the pool try all enabled server-side keys in priority order. Chat requests support streaming and non-streaming replies. Streaming responses are buffered until one provider finishes so a mid-response failover never splices two answers. The endpoint is bound to this PC only, requires the gateway bearer key, and records request totals and estimated token usage in local analytics.
+
+Browser-added keys are kept in that browser and power the built-in chat. Keys in `.env.local` are server-side keys available to connected clients. Usage values are estimates when providers do not report token metadata.
 
 ## How failover works
 
@@ -43,7 +64,7 @@ browser ── POST /api/chat { messages, pool, cooldownMs } ──► run_with_
    ◄── newline-delimited JSON: attempt · delta · reset · failover · pool · done · error
 ```
 
-The server is stateless: the browser owns the pool and chat (localStorage) and sends the pool with each request; the server returns status patches (cooldowns, usage) that the browser saves.
+The browser owns the pool and chat (localStorage) and sends the pool with each request; the server returns status patches (cooldowns, usage) that the browser saves. Request history for the Analytics screen is stored locally in `%APPDATA%\\MultiKeyFailover\\usage.sqlite3` on Windows (or the platform config folder). It records request time, provider/model, outcome, latency, failovers, client app, and estimated input/output tokens. No prompt or response text is stored. Token values are estimates (about four characters per token), because provider usage metadata is not consistently available in streamed responses.
 
 ### Failure policy
 
@@ -51,7 +72,7 @@ The server is stateless: the browser owns the pool and chat (localStorage) and s
 |---|---|---|
 | `429` | `cooldown` | `Retry-After` if sent, else your cooldown setting (default 60s). Quota wording with no `Retry-After` counts as `exhausted`. |
 | `402`, or billing/credit/quota wording (also on `400`/`403`) | `exhausted` | Skipped until you reset, re-enable or edit it. |
-| `408`, `5xx`, timeouts, dropped connections | `cooldown` | Short 15s cooldown (45s connect/idle timeout). |
+| `408`, `5xx`, timeouts, dropped connections | `cooldown` | Short 15s cooldown (120s connect/idle timeout; model lookup timeout is 45s). |
 | `401`, `403` | `error` | Invalid key: clear diagnostic in the banner and key manager. |
 | `400`, `404`, `413`, `422` | `error` | "Check model name and base URL" diagnostic; never skipped silently. |
 
@@ -89,7 +110,7 @@ Copy `.env.example` to `.env.local` (project folder, or next to the executable) 
 | Custom | OpenAI- or Anthropic-compatible | any URL (Ollama, vLLM, LM Studio, LiteLLM, ...) |
 | Mock | offline, for testing | none |
 
-Model names change often; edit them per key.
+Model names change often, so the app never relies on a fixed one: **Find models** asks the provider which models your key can use. If a model is retired later, the error says so in plain words and tells you to pick a new one.
 
 ## Testing failover (simulating a 429)
 

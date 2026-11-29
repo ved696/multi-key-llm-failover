@@ -22,8 +22,11 @@ class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        env = {"LLM_POOL_JSON": json.dumps([{"label": "Srv", "provider": "mock", "model": "mock-ok", "apiKey": "server-secret-1"}])}
-        cls.server = make_server("127.0.0.1", 0, load_settings(Path(cls.tmp.name), env))
+        env = {"LLM_POOL_JSON": json.dumps([
+            {"label": "First", "provider": "mock", "model": "mock-429", "apiKey": "server-secret-1", "priority": 1},
+            {"label": "Second", "provider": "mock", "model": "mock-ok", "apiKey": "server-secret-2", "priority": 2},
+        ]), "LLM_GATEWAY_API_KEY": "test-gateway-secret"}
+        cls.server = make_server("127.0.0.1", 0, load_settings(Path(cls.tmp.name), env), Path(cls.tmp.name) / "usage.sqlite3")
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.port}"
@@ -51,17 +54,60 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([e["type"] for e in events if e["type"] in ("failover", "done")], ["failover", "done"])
         self.assertEqual(events[-1]["label"], "B")
 
+    def test_analytics_persists_success_and_failover_usage(self):
+        res = self.post("/api/chat", {"messages": [{"role": "user", "content": "hi"}], "pool": POOL})
+        res.read()
+        calls = json.load(urllib.request.urlopen(self.base + "/api/analytics"))["calls"]
+        row = calls[0]
+        self.assertEqual((row["status"], row["provider"], row["attempts"]), ("success", "mock", 2))
+        self.assertGreater(row["inputTokens"], 0)
+        self.assertGreater(row["outputTokens"], 0)
+        self.assertEqual(len(row["failovers"]), 1)
+        self.assertTrue(row["clientApp"].startswith("Python-urllib/"))
+
     def test_env_keys_are_masked_but_usable(self):
         keys = json.load(urllib.request.urlopen(self.base + "/api/pool/env"))["keys"]
         self.assertEqual(keys[0]["apiKey"], "")
         self.assertNotIn("server-secret-1", json.dumps(keys))
-        pool = [{**keys[0]}]  # as the browser stores it: no secret
+        pool = [{**next(k for k in keys if k["model"] == "mock-ok")}]  # as the browser stores it: no secret
         res = self.post("/api/chat", {"messages": [{"role": "user", "content": "hi"}], "pool": pool})
         self.assertEqual(json.loads(res.read().decode().splitlines()[-1])["type"], "done")
+
+    def test_models_endpoint(self):
+        res = json.load(self.post("/api/models", {"entry": {**POOL[1], "provider": "mock", "model": "mock-ok"}}))
+        self.assertTrue(res["ok"])
+        self.assertIn("mock-ok", res["models"])
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("/api/models", {"entry": {"provider": "mock", "model": "mock-ok"}})  # no key
+        self.assertEqual(ctx.exception.code, 400)
 
     def test_key_test_endpoint(self):
         res = json.load(self.post("/api/test", {"entry": POOL[1]}))
         self.assertTrue(res["ok"])
+
+    def test_openai_compatible_gateway_auth_models_and_chat(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(urllib.request.Request(self.base + "/v1/models"))
+        self.assertEqual(ctx.exception.code, 401)
+        headers = {"Authorization": "Bearer test-gateway-secret"}
+        models = json.load(urllib.request.urlopen(urllib.request.Request(self.base + "/v1/models", headers=headers)))
+        self.assertEqual(models["data"][0]["id"], "auto")
+        reply = json.load(self.post("/v1/chat/completions", {
+            "model": "auto", "messages": [{"role": "system", "content": "Be brief"},
+                                                {"role": "user", "content": "hello"}], "stream": False
+        }, headers))
+        self.assertIn("Hello from", reply["choices"][0]["message"]["content"])
+        self.assertGreater(reply["usage"]["total_tokens"], 0)
+        calls = json.load(urllib.request.urlopen(self.base + "/api/analytics"))["calls"]
+        self.assertTrue(any(call["status"] == "success" and call["attempts"] == 2 for call in calls))
+
+    def test_openai_compatible_streaming_chat(self):
+        res = self.post("/v1/chat/completions", {
+            "model": "auto", "messages": [{"role": "user", "content": "hello"}], "stream": True
+        }, {"Authorization": "Bearer test-gateway-secret"})
+        stream = res.read().decode()
+        self.assertIn("chat.completion.chunk", stream)
+        self.assertIn("[DONE]", stream)
 
     def test_rejects_foreign_origin_wrong_host_and_bad_input(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:

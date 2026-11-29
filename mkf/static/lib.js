@@ -3,13 +3,15 @@
   'use strict';
 
   const PRESETS = [
-    { id: 'openai', name: 'OpenAI', kind: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    { id: 'openrouter', name: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
-    { id: 'groq', name: 'Groq', kind: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-    { id: 'gemini', name: 'Google Gemini', kind: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-    { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-haiku-5-5' },
-    { id: 'deepseek', name: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    { id: 'mistral', name: 'Mistral', kind: 'openai-compatible', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+    { id: 'gemini', name: 'Google Gemini', kind: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.8-flash', keyUrl: 'https://aistudio.google.com/apikey' },
+    { id: 'groq', name: 'Groq', kind: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', keyUrl: 'https://console.groq.com/keys' },
+    { id: 'openrouter', name: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', keyUrl: 'https://openrouter.ai/keys' },
+    { id: 'openai', name: 'OpenAI', kind: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keyUrl: 'https://platform.openai.com/api-keys' },
+    { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-haiku-5-5', keyUrl: 'https://console.anthropic.com/settings/keys' },
+    { id: 'deepseek', name: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', keyUrl: 'https://platform.deepseek.com/api_keys' },
+    { id: 'mistral', name: 'Mistral', kind: 'openai-compatible', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', keyUrl: 'https://console.mistral.ai/api-keys' },
+    { id: 'xai', name: 'xAI', kind: 'openai-compatible', baseUrl: 'https://api.x.ai/v1', model: 'grok-4', keyUrl: 'https://console.x.ai' },
+    { id: 'cerebras', name: 'Cerebras', kind: 'openai-compatible', baseUrl: 'https://api.cerebras.ai/v1', model: 'llama-3.3-70b', keyUrl: 'https://cloud.cerebras.ai' },
     { id: 'custom', name: 'Custom (OpenAI-compatible)', kind: 'openai-compatible', baseUrl: '', model: '' },
     { id: 'custom-anthropic', name: 'Custom (Anthropic-compatible)', kind: 'anthropic', baseUrl: '', model: '' },
     { id: 'mock', name: 'Mock (testing, no network)', kind: 'mock', baseUrl: '', model: 'mock-ok' }
@@ -61,6 +63,18 @@
       usageStats: { requests: num(stats.requests, 0), estimatedTokens: num(stats.estimatedTokens, 0), failovers: num(stats.failovers, 0) },
       source: raw.source === 'env' ? 'env' : 'browser'
     };
+  }
+
+  /* Identifies the provider from the shape of a key. Keys that several providers share ("sk-...") are
+     never guessed, so a key is never sent to the wrong company. */
+  const DETECT = [
+    [/^sk-ant-/i, 'anthropic'], [/^sk-or-/i, 'openrouter'], [/^gsk_/i, 'groq'], [/^(AIza|AQ\.)/, 'gemini'],
+    [/^xai-/i, 'xai'], [/^csk-/i, 'cerebras'], [/^sk-(proj|svcacct|admin)-/i, 'openai']
+  ];
+  function detectProvider(key) {
+    const k = String(key).trim();
+    for (const d of DETECT) if (d[0].test(k)) return { id: d[1], sure: true };
+    return { id: null, sure: false };
   }
 
   const orderedPool = (pool) => pool.slice().sort((a, b) => a.priority - b.priority);
@@ -213,7 +227,7 @@
   }
 
   root.MKF = {
-    PRESETS, getPreset, uid, esc, maskKey, normalizeEntry, orderedPool, effectiveStatus, isAvailable, renumber,
+    PRESETS, getPreset, detectProvider, uid, esc, maskKey, normalizeEntry, orderedPool, effectiveStatus, isAvailable, renumber,
     resetStatuses, appendEntries, moveEntry, parseBulk, exportPool, importPool, demoEntries, renderMarkdown
   };
 })(typeof window !== 'undefined' ? window : globalThis);

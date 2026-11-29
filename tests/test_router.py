@@ -43,6 +43,14 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual((b.kind, b.status), ("bad_request", "error"))
 
 
+class ModelMessageTests(unittest.TestCase):
+    def test_retired_model_gets_a_plain_instruction(self):
+        err = UpstreamError("HTTP 404: This model models/gemini-2.5-flash is no longer available", status=404, body="model no longer available")
+        c = classify_failure(err)
+        self.assertEqual((c.kind, c.status), ("bad_request", "error"))
+        self.assertIn("Find models", c.message)
+
+
 class FailoverTests(unittest.TestCase):
     def test_rate_limited_key_hands_over(self):
         events = collect([mk("A", "mock-429", 1), mk("B", "mock-ok", 2)])
@@ -157,3 +165,60 @@ class HelperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoModelTests(unittest.TestCase):
+    def test_pick_model_prefers_newest_fast_model(self):
+        from mkf.providers import pick_model
+        gemini = ["gemini-2.5-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite",
+                  "gemini-3.8-pro", "gemini-3.8-flash-preview-09", "gemini-live-3.9-flash"]
+        self.assertEqual(pick_model("gemini", gemini, "gemini-3.8-flash"), "gemini-3.8-flash")
+        self.assertEqual(pick_model("anthropic", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], "x"), "claude-haiku-5-5")
+        self.assertEqual(pick_model("groq", ["whisper", "llama-3.3-70b-versatile", "other"], "llama-3.3-70b-versatile"), "llama-3.3-70b-versatile")
+        self.assertEqual(pick_model("groq", ["a", "b"], "missing"), "a")
+        self.assertEqual(pick_model("custom", [], "dflt"), "dflt")
+
+    def test_retired_model_is_repaired_mid_chat(self):
+        calls = []
+
+        def stream(key, messages):
+            calls.append(key.model)
+            if key.model == "gemini-2.5-flash":
+                raise UpstreamError("HTTP 404: This model is no longer available", status=404, body="model no longer available")
+            yield "hello"
+
+        key = normalize_entry({"provider": "gemini", "label": "G", "model": "gemini-2.5-flash", "apiKey": "AQ.secretsecret"})
+        events = list(run_with_failover([key], [{"role": "user", "content": "hi"}], stream=stream,
+                                        models_fn=lambda k: ["gemini-2.5-flash", "gemini-3.8-flash"]))
+        types = [e["type"] for e in events]
+        self.assertNotIn("failover", types)
+        self.assertEqual(events[types.index("repair")]["newModel"], "gemini-3.8-flash")
+        patch = next(e["patch"] for e in events if e["type"] == "pool")
+        self.assertEqual((patch["model"], patch["status"]), ("gemini-3.8-flash", "healthy"))
+        self.assertEqual(calls, ["gemini-2.5-flash", "gemini-3.8-flash"])
+        self.assertEqual(events[-1]["type"], "done")
+
+    def test_repair_is_tried_once_then_falls_over(self):
+        def stream(key, messages):
+            raise UpstreamError("HTTP 404: model not found", status=404, body="model not found")
+            yield ""
+
+        a = normalize_entry({"provider": "gemini", "label": "A", "model": "old", "apiKey": "AQ.aaaaaaaa", "priority": 1})
+        b = mk("B", "mock-ok", 2)
+        events = list(run_with_failover([a, b], [{"role": "user", "content": "hi"}],
+                                        stream=lambda k, m: stream(k, m) if k.provider == "gemini" else providers.stream_mock(k, m),
+                                        models_fn=lambda k: ["old", "gemini-3.8-flash"]))
+        self.assertEqual([e["type"] for e in events].count("repair"), 1)
+        self.assertEqual(events[-1]["label"], "B")  # still fails over to the next key
+
+    def test_check_key_repairs_and_shows_reply(self):
+        def stream(key, messages):
+            if key.model == "old":
+                raise UpstreamError("HTTP 404: model gone", status=404, body="model gone")
+            yield "OK"
+
+        key = normalize_entry({"provider": "gemini", "model": "old", "apiKey": "AQ.bbbbbbbb"})
+        res = check_key(key, stream=stream, models_fn=lambda k: ["old", "gemini-3.8-flash"])
+        self.assertTrue(res["ok"])
+        self.assertEqual((res["reply"], res["patch"]["model"]), ("OK", "gemini-3.8-flash"))
+        self.assertIn("Switched", res["message"])

@@ -3,18 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Multi-Key LLM Failover</title>
+  <title>Vedant AI Gateway</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <div id="app">
     <header class="top">
-      <h1>Failover Chat</h1>
+      <h1>Vedant AI Gateway</h1>
       <div class="top-actions">
+        <button class="btn" data-action="analytics">Analytics</button>
         <button id="keys-btn" class="btn" data-action="open-drawer" aria-label="Open key manager"></button>
         <button id="new-btn" class="btn" data-action="new-chat">New chat</button>
+        <button id="quit-btn" class="btn hidden" data-action="quit" title="Stops the app">Quit</button>
       </div>
     </header>
+
+    <section id="analytics" class="analytics hidden" aria-label="Usage analytics">
+      <div class="analytics-head"><div><h1>Analytics</h1><p class="muted">Usage is recorded on this PC and stays available after you close the app.</p></div>
+        <div class="range-tabs"><button class="selected" data-range="24h">24h</button><button data-range="7d">7d</button><button data-range="30d">30d</button><button data-range="90d">90d</button><button data-range="all">All time</button></div>
+      </div>
+      <div id="analytics-content"></div>
+      <button class="btn" data-action="analytics-refresh">Refresh</button>
+      <button class="btn" data-action="analytics">Back to chat</button>
+    </section>
 
     <main id="chat" aria-live="polite"><div id="messages"></div></main>
 
@@ -40,6 +51,7 @@
           <button class="btn" data-action="bulk">Bulk add</button>
           <button class="btn" data-action="reset-all">Reset cooldowns and statuses</button>
           <button class="btn" data-action="demo">Load demo pool</button>
+          <button class="btn danger" data-action="delete-all">Delete all keys</button>
         </div>
         <div class="toolbar small">
           <label>Cooldown after a rate limit <input id="cooldown" type="number" min="1" class="short"> s</label>

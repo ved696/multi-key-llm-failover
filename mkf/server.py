@@ -1,20 +1,26 @@
 """Local HTTP server: serves the UI and the /api endpoints. Binds to 127.0.0.1 only."""
 from __future__ import annotations
 
+import hmac
 import json
 import mimetypes
 import sys
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
 from . import __version__
-from .config import Settings
+from .config import Settings, data_dir
 from .models import KeyEntry
 from .pool import hydrate_env_keys, normalize_entry, parse_chat_request
 from .redact import redact
-from .router import check_key, run_with_failover
+from .presets import get_preset
+from .providers import list_models, pick_model
+from .router import check_key, classify_failure, estimate_tokens, run_with_failover
+from .tracker import Tracker, request_row
 
 APP_ID = "multi-key-llm-failover"
 MAX_BODY_BYTES = 5 * 1024 * 1024
@@ -29,7 +35,7 @@ def static_dir() -> Path:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "MultiKeyFailover/" + __version__
+    server_version = "VedantAIGateway/" + __version__
     server: "AppServer"  # type: ignore[assignment]
 
     def log_message(self, *args) -> None:  # keeps stdout/stderr clean; bodies (with keys) are never logged
@@ -77,10 +83,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "Forbidden host."})
         path = urlparse(self.path).path
         if path == "/api/health":
-            return self._json(200, {"app": APP_ID, "version": __version__})
+            return self._json(200, {"app": APP_ID, "version": __version__, "native": self.server.native})
         if path == "/api/pool/env":
             keys = [k.to_dict(include_secret=False) for k in self.server.settings.env_pool]
             return self._json(200, {"keys": keys, "warnings": self.server.settings.warnings})
+        if path == "/api/analytics":
+            return self._json(200, {"calls": self.server.tracker.recent()})
+        if path == "/v1/models":
+            if not self._gateway_authorized():
+                return self._json(401, {"error": {"message": "Invalid or missing gateway API key.", "type": "authentication_error"}})
+            models = sorted({k.model for k in self.server.settings.env_pool if k.enabled and k.api_key})
+            if models:
+                models.insert(0, "auto")
+            return self._json(200, {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "local-pool"} for m in models]})
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -110,7 +125,97 @@ class Handler(BaseHTTPRequestHandler):
             return self._chat(body)
         if path == "/api/test":
             return self._test(body)
+        if path == "/api/models":
+            return self._models(body)
+        if path == "/api/focus" and self.server.on_focus:
+            try:
+                self.server.on_focus()
+            except Exception:
+                pass
+            return self._json(200, {"ok": True})
+        if path == "/api/quit" and self.server.on_quit:
+            self._json(200, {"ok": True})
+            return self.server.on_quit()
+        if path == "/v1/chat/completions":
+            return self._gateway_chat(body)
         self._json(404, {"error": "Not found."})
+
+    def _gateway_authorized(self) -> bool:
+        expected = self.server.settings.gateway_api_key
+        supplied = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+
+    def _gateway_chat(self, body: object) -> None:
+        if not self._gateway_authorized():
+            return self._json(401, {"error": {"message": "Invalid or missing gateway API key.", "type": "authentication_error"}})
+        if not isinstance(body, dict):
+            return self._json(400, {"error": {"message": "Request body must be a JSON object."}})
+        model = body.get("model")
+        raw_messages = body.get("messages")
+        if not isinstance(model, str) or not model.strip() or not isinstance(raw_messages, list) or not raw_messages:
+            return self._json(400, {"error": {"message": "model and a non-empty messages array are required."}})
+        messages = []
+        for message in raw_messages:
+            if (not isinstance(message, dict) or message.get("role") not in ("system", "developer", "user", "assistant")
+                    or not isinstance(message.get("content"), str)):
+                return self._json(400, {"error": {"message": "Messages need a supported role and string content."}})
+            messages.append({"role": message["role"], "content": message["content"]})
+        candidates = [k for k in self.server.settings.env_pool if k.enabled and k.api_key and
+                      (model == "auto" or model == k.model or model == f"{k.provider}/{k.model}")]
+        if not candidates:
+            return self._json(404, {"error": {"message": f"No enabled server key is configured for model '{model}'. Check /v1/models."}})
+        stream = body.get("stream") is True
+        started = time.time()
+        events = run_with_failover(candidates, messages, self.server.settings.default_cooldown_ms)
+        captured, output, final = [], "", None
+        try:
+            if stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self._common_headers()
+                self.end_headers()
+                completion_id = "chatcmpl-" + uuid.uuid4().hex
+            for event in events:
+                captured.append(event)
+                if event.get("type") == "reset":
+                    output = ""
+                elif event.get("type") == "delta":
+                    output += event.get("text", "")
+                elif event.get("type") == "done":
+                    final = event
+                elif event.get("type") == "error":
+                    final = event
+            if stream:
+                if final and final.get("type") == "done":
+                    # Buffer until a provider succeeds: OpenAI SSE has no reset event for
+                    # retracting partial text if the router has to fail over mid-response.
+                    if output:
+                        data = {"id": completion_id, "object": "chat.completion.chunk", "created": int(started),
+                                "model": final.get("model", model), "choices": [{"index": 0, "delta": {"content": output}, "finish_reason": None}]}
+                        self.wfile.write(("data: " + json.dumps(data) + "\n\n").encode("utf-8"))
+                    data = {"id": completion_id, "object": "chat.completion.chunk", "created": int(started),
+                            "model": final.get("model", model), "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                    self.wfile.write(("data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n").encode("utf-8")); self.wfile.flush()
+                else:
+                    payload = {"error": {"message": (final or {}).get("message", "All configured keys failed."), "type": "server_error"}}
+                    self.wfile.write(("data: " + json.dumps(payload) + "\n\ndata: [DONE]\n\n").encode("utf-8")); self.wfile.flush()
+            elif final and final.get("type") == "done":
+                tokens_in = estimate_tokens("\n".join(m["content"] for m in messages))
+                tokens_out = estimate_tokens(output)
+                self._json(200, {"id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion", "created": int(started),
+                    "model": final.get("model", model), "choices": [{"index": 0, "message": {"role": "assistant", "content": output}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": tokens_in, "completion_tokens": tokens_out, "total_tokens": tokens_in + tokens_out}})
+            elif not stream:
+                self._json(502, {"error": {"message": (final or {}).get("message", "All configured keys failed."), "type": "server_error"}})
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
+        finally:
+            events.close()
+            try:
+                self.server.tracker.add(request_row(messages, captured, started, self.client_address[0], self.headers.get("User-Agent", "")))
+            except Exception:
+                pass
 
     def _chat(self, body: object) -> None:
         settings: Settings = self.server.settings
@@ -126,12 +231,18 @@ class Handler(BaseHTTPRequestHandler):
         self._common_headers()
         self.end_headers()
 
+        import time
+        started = time.time()
         events = run_with_failover(pool, messages, cooldown or settings.default_cooldown_ms)
+        captured = []
+        cancelled = False
         try:
             for event in events:
+                captured.append(event)
                 self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionError, OSError):
+            cancelled = not any(e.get("type") in ("done", "error") for e in captured)
             pass  # browser closed the request (Stop / New chat): the finally below closes the upstream
         except Exception as err:
             try:
@@ -141,6 +252,28 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         finally:
             events.close()
+            try:
+                self.server.tracker.add(request_row(messages, captured, started,
+                    self.client_address[0], self.headers.get("User-Agent", ""), cancelled))
+            except Exception:
+                pass
+
+    def _models(self, body: object) -> None:
+        try:
+            raw = body.get("entry") if isinstance(body, dict) else None
+            entry = hydrate_env_keys([normalize_entry(raw)], self.server.settings.env_pool)[0]
+        except ValueError as err:
+            return self._json(400, {"ok": False, "message": str(err)})
+        if not entry.api_key:
+            return self._json(400, {"ok": False, "message": "Paste your API key first."})
+        try:
+            models = list_models(entry)
+            preset = get_preset(entry.provider)
+            recommended = pick_model(entry.provider, models, preset["model"] if preset else entry.model)
+            self._json(200, {"ok": True, "models": models, "recommended": recommended})
+        except Exception as err:
+            c = classify_failure(err, secrets=[entry.api_key])
+            self._json(200, {"ok": False, "message": c.message, "kind": c.kind})
 
     def _test(self, body: object) -> None:
         try:
@@ -157,10 +290,14 @@ class AppServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, settings: Settings):
+    def __init__(self, address, settings: Settings, tracker_path: Optional[Path] = None):
         super().__init__(address, Handler)
         self.settings = settings
+        self.tracker = Tracker(tracker_path or (data_dir() / "usage.sqlite3"))
+        self.native = False     # True when running inside the desktop window
+        self.on_quit = None     # set by the launcher in browser mode
+        self.on_focus = None    # set by the launcher in window mode
 
 
-def make_server(host: str, port: int, settings: Settings) -> AppServer:
-    return AppServer((host, port), settings)
+def make_server(host: str, port: int, settings: Settings, tracker_path: Optional[Path] = None) -> AppServer:
+    return AppServer((host, port), settings, tracker_path)

@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 from typing import Callable, Dict, Iterator, List, Optional, Set
 
 from .models import KeyEntry, UpstreamError, now_ms
-from .providers import ProviderStream, get_provider
+from .presets import get_preset
+from .providers import ProviderStream, get_provider, list_models, pick_model
 from .redact import redact
 
 DEFAULT_COOLDOWN_MS = 60_000
@@ -67,6 +68,7 @@ class Classification:
     cooldown_ms: Optional[int]
     message: str
     http_status: Optional[int] = None
+    model_problem: bool = False
 
 
 def classify_failure(err: BaseException, default_cooldown_ms: int = DEFAULT_COOLDOWN_MS,
@@ -109,6 +111,11 @@ def classify_failure(err: BaseException, default_cooldown_ms: int = DEFAULT_COOL
     if status in (400, 404, 413, 422):
         if BILLING_RE.search(text):
             return result("quota", "exhausted", None, raw)
+        if re.search(r"model", text, re.I):
+            c = result("bad_request", "error", None,
+                       f"This model is not available for this key. Edit the key and use Find models to pick a current one. ({raw})")
+            c.model_problem = True
+            return c
         return result("bad_request", "error", None, f"Request rejected - check the model name and base URL. ({raw})")
     return result("unknown", "error", None, raw)
 
@@ -137,9 +144,21 @@ def _unavailable_message(pool: List[KeyEntry], failures: List[dict], now: int) -
     return " ".join(parts)
 
 
+def repair_model(key: KeyEntry, models_fn: Optional[Callable[[KeyEntry], List[str]]] = None) -> Optional[str]:
+    """When a provider says the model is gone, asks it for the current list and returns a better model (or None)."""
+    try:
+        models = (models_fn or list_models)(key)
+        preset = get_preset(key.provider)
+        new = pick_model(key.provider, models, preset["model"] if preset else "")
+        return new if new and new != key.model and new in models else None
+    except Exception:
+        return None
+
+
 def run_with_failover(pool: List[KeyEntry], messages: List[Dict[str, str]],
                       cooldown_ms: int = DEFAULT_COOLDOWN_MS, stream: Optional[ProviderStream] = None,
-                      now: Optional[Callable[[], int]] = None) -> Iterator[dict]:
+                      now: Optional[Callable[[], int]] = None,
+                      models_fn: Optional[Callable[[KeyEntry], List[str]]] = None) -> Iterator[dict]:
     """Runs one chat turn against the pool in priority order and yields UI events.
 
     On a failure the key is marked (cooldown / exhausted / error), a `failover` event is emitted and the
@@ -150,6 +169,7 @@ def run_with_failover(pool: List[KeyEntry], messages: List[Dict[str, str]],
     clock = now or now_ms
     work = [replace(k) for k in pool]
     tried: Set[str] = set()
+    repaired: Set[str] = set()
     failures: List[dict] = []
     input_tokens = estimate_tokens("\n".join(m["content"] for m in messages))
 
@@ -170,6 +190,17 @@ def run_with_failover(pool: List[KeyEntry], messages: List[Dict[str, str]],
                 yield {"type": "delta", "text": chunk}
         except Exception as err:  # GeneratorExit (Stop) is a BaseException and passes through
             c = classify_failure(err, cooldown_ms, [key.api_key])
+            if c.model_problem and key.id not in repaired:
+                better = repair_model(key, models_fn)
+                if better:  # self-heal: the provider retired this model, so switch to a current one and retry this key
+                    repaired.add(key.id)
+                    old_model = key.model
+                    key = replace(key, model=better)
+                    work[index] = key
+                    tried.discard(key.id)
+                    yield {"type": "repair", "keyId": key.id, "label": key.label, "oldModel": old_model, "newModel": better}
+                    yield {"type": "pool", "patch": key.patch(include_model=True)}
+                    continue
             updated = apply_failure(key, c, clock())
             updated.estimated_tokens += input_tokens + estimate_tokens(produced)
             work[index] = updated
@@ -198,23 +229,39 @@ def run_with_failover(pool: List[KeyEntry], messages: List[Dict[str, str]],
 
 
 def check_key(entry: KeyEntry, stream: Optional[ProviderStream] = None,
-             cooldown_ms: int = DEFAULT_COOLDOWN_MS) -> dict:
-    """Sends a tiny prompt and stops after the first text chunk. Does not count toward usage."""
+              cooldown_ms: int = DEFAULT_COOLDOWN_MS,
+              models_fn: Optional[Callable[[KeyEntry], List[str]]] = None) -> dict:
+    """Sends a tiny prompt and returns the model's real reply. Fixes a retired model automatically."""
     import time
     started = time.time()
-    inner = (stream or get_provider(entry.kind))(entry, [{"role": "user", "content": "Reply with the single word: OK"}])
-    try:
-        for chunk in inner:
-            if chunk:
-                break
-        healthy = replace(entry, status="healthy", cooldown_until=None, last_error=None)
-        return {"ok": True, "latencyMs": int((time.time() - started) * 1000), "message": "Key works.", "patch": healthy.patch()}
-    except Exception as err:
-        c = classify_failure(err, cooldown_ms, [entry.api_key])
-        failed = apply_failure(entry, c, now_ms())
-        failed.requests, failed.failovers = entry.requests, entry.failovers
-        return {"ok": False, "latencyMs": int((time.time() - started) * 1000), "message": c.message, "patch": failed.patch()}
-    finally:
-        close = getattr(inner, "close", None)
-        if close:
-            close()
+    prompt = [{"role": "user", "content": "Reply with the single word: OK"}]
+    switched = None
+    for attempt in range(2):
+        inner = (stream or get_provider(entry.kind))(entry, prompt)
+        try:
+            reply = ""
+            for chunk in inner:
+                reply += chunk
+                if len(reply) >= 24:
+                    break
+            healthy = replace(entry, status="healthy", cooldown_until=None, last_error=None)
+            msg = "Key works." + (f" Switched to model {switched}." if switched else "")
+            return {"ok": True, "latencyMs": int((time.time() - started) * 1000), "message": msg,
+                    "reply": reply.strip()[:60], "patch": healthy.patch(include_model=bool(switched))}
+        except Exception as err:
+            c = classify_failure(err, cooldown_ms, [entry.api_key])
+            if c.model_problem and attempt == 0:
+                better = repair_model(entry, models_fn)
+                if better:
+                    switched = better
+                    entry = replace(entry, model=better)
+                    continue
+            failed = apply_failure(entry, c, now_ms())
+            failed.requests, failed.failovers = entry.requests, entry.failovers
+            return {"ok": False, "latencyMs": int((time.time() - started) * 1000), "message": c.message,
+                    "kind": c.kind, "patch": failed.patch(include_model=bool(switched))}
+        finally:
+            close = getattr(inner, "close", None)
+            if close:
+                close()
+    raise RuntimeError("unreachable")

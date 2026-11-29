@@ -20,6 +20,18 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def data_dir() -> Path:
+    """Per-user folder for the desktop window's storage (keys and chats) and an optional .env.local."""
+    base = os.environ.get("APPDATA") or os.path.join(str(Path.home()), ".config")
+    # Keep the existing per-user store so upgrades retain local keys, chats and analytics.
+    folder = Path(base) / "MultiKeyFailover"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return folder
+
+
 def parse_dotenv(text: str) -> Dict[str, str]:
     values: Dict[str, str] = {}
     for line in text.splitlines():
@@ -39,6 +51,7 @@ class Settings:
     env_pool: List[KeyEntry] = field(default_factory=list)
     default_cooldown_ms: int = DEFAULT_COOLDOWN_MS
     warnings: List[str] = field(default_factory=list)
+    gateway_api_key: str = ""
 
 
 def load_settings(directory: Optional[Path] = None, environ: Optional[Dict[str, str]] = None) -> Settings:
@@ -46,7 +59,7 @@ def load_settings(directory: Optional[Path] = None, environ: Optional[Dict[str, 
     env = dict(os.environ if environ is None else environ)
     merged: Dict[str, str] = {}
     base = directory or app_dir()
-    for folder in (Path.cwd(), base):
+    for folder in (Path.cwd(), base, data_dir()):
         for name in (".env", ".env.local"):
             path = folder / name
             if path.is_file():
@@ -54,6 +67,7 @@ def load_settings(directory: Optional[Path] = None, environ: Optional[Dict[str, 
     merged.update(env)
 
     settings = Settings()
+    settings.gateway_api_key = merged.get("LLM_GATEWAY_API_KEY", "").strip()
     try:
         seconds = float(merged.get("DEFAULT_COOLDOWN_SECONDS", ""))
         if seconds > 0:

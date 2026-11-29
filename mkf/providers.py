@@ -17,8 +17,9 @@ from typing import Callable, Dict, Iterator, List, Optional
 from .models import KeyEntry, UpstreamError
 
 # Applies to connecting and to each blocking read, so it doubles as an idle timeout.
-REQUEST_TIMEOUT_S = 45
-USER_AGENT = "MultiKeyFailover/1.0"
+# Give slower connections and providers more time to begin/respond before failing over.
+REQUEST_TIMEOUT_S = 120
+USER_AGENT = "VedantAIGateway/1.0"
 MOCK_TOKEN_DELAY_S = 0.035
 
 ProviderStream = Callable[[KeyEntry, List[Dict[str, str]]], Iterator[str]]
@@ -67,6 +68,17 @@ def _network_error(err: BaseException) -> UpstreamError:
     return UpstreamError(f"Network error: {reason}", network=True)
 
 
+def _http_error(err: urllib.error.HTTPError) -> UpstreamError:
+    try:
+        body = err.read(1500).decode("utf-8", "replace")
+    except Exception:
+        body = ""
+    return UpstreamError(
+        f"HTTP {err.code}: {_extract_message(body) or err.reason}",
+        status=err.code, body=body, retry_after_ms=_parse_retry_after(err.headers.get("Retry-After")),
+    )
+
+
 def error_from_payload(payload: object) -> UpstreamError:
     """Builds an UpstreamError from an error object embedded in a stream event."""
     p = payload if isinstance(payload, dict) else {}
@@ -100,14 +112,7 @@ def _sse_data(url: str, headers: Dict[str, str], payload: dict) -> Iterator[str]
     try:
         response = urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S, context=_context())
     except urllib.error.HTTPError as err:
-        try:
-            body = err.read(1500).decode("utf-8", "replace")
-        except Exception:
-            body = ""
-        raise UpstreamError(
-            f"HTTP {err.code}: {_extract_message(body) or err.reason}",
-            status=err.code, body=body, retry_after_ms=_parse_retry_after(err.headers.get("Retry-After")),
-        ) from None
+        raise _http_error(err) from None
     except Exception as err:
         raise _network_error(err) from None
     try:
@@ -151,9 +156,14 @@ def stream_openai_compatible(key: KeyEntry, messages: List[Dict[str, str]]) -> I
 def stream_anthropic(key: KeyEntry, messages: List[Dict[str, str]]) -> Iterator[str]:
     base = re.sub(r"/v1$", "", key.base_url.rstrip("/"))
     finished = False
+    system = "\n\n".join(m["content"] for m in messages if m.get("role") in ("system", "developer"))
+    conversation = [m for m in messages if m.get("role") in ("user", "assistant")]
+    payload = {"model": key.model, "max_tokens": 4096, "stream": True, "messages": conversation}
+    if system:
+        payload["system"] = system
     for data in _sse_data(base + "/v1/messages",
                           {"x-api-key": key.api_key, "anthropic-version": "2023-06-01"},
-                          {"model": key.model, "max_tokens": 4096, "stream": True, "messages": messages}):
+                          payload):
         try:
             event = json.loads(data)
         except ValueError:
@@ -175,7 +185,7 @@ def stream_anthropic(key: KeyEntry, messages: List[Dict[str, str]]) -> Iterator[
 
 def stream_mock(key: KeyEntry, messages: List[Dict[str, str]]) -> Iterator[str]:
     """Offline provider. The model name selects the behaviour:
-    mock-ok, mock-429, mock-quota, mock-500, mock-401, mock-400, mock-timeout, mock-midstream."""
+    mock-ok, mock-429, mock-quota, mock-500, mock-401, mock-400, mock-timeout, mock-midstream, mock-retired."""
     time.sleep(MOCK_TOKEN_DELAY_S * 4)
     failures = {
         "mock-429": UpstreamError("HTTP 429: Rate limit reached (simulated)", status=429, body="rate limit", retry_after_ms=20_000),
@@ -184,6 +194,7 @@ def stream_mock(key: KeyEntry, messages: List[Dict[str, str]]) -> Iterator[str]:
         "mock-401": UpstreamError("HTTP 401: Invalid API key (simulated)", status=401),
         "mock-400": UpstreamError("HTTP 400: Malformed request (simulated)", status=400),
         "mock-timeout": UpstreamError("Request timed out", timeout=True),
+        "mock-retired": UpstreamError("HTTP 404: This model is no longer available", status=404, body="model no longer available"),
     }
     if key.model in failures:
         raise failures[key.model]
@@ -204,3 +215,62 @@ def get_provider(kind: str) -> ProviderStream:
     if kind == "mock":
         return stream_mock
     return stream_openai_compatible
+
+
+_NOT_CHAT = re.compile(r"embed|whisper|tts|moderation|guard|imagen|veo|aqa|rerank|transcribe|dall-e|image", re.I)
+MOCK_MODELS = ["mock-ok", "mock-429", "mock-quota", "mock-500", "mock-401", "mock-400", "mock-timeout", "mock-midstream", "mock-retired"]
+
+
+def list_models(key: KeyEntry) -> List[str]:
+    """Asks the provider which models this key can use, so users never have to guess a model name."""
+    if key.kind == "mock":
+        return list(MOCK_MODELS)
+    base = key.base_url.rstrip("/")
+    if key.kind == "anthropic":
+        url = re.sub(r"/v1$", "", base) + "/v1/models?limit=100"
+        headers = {"x-api-key": key.api_key, "anthropic-version": "2023-06-01"}
+    else:
+        url = base + "/models"
+        headers = {"Authorization": f"Bearer {key.api_key}"}
+    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT, **headers})
+    try:
+        with urllib.request.urlopen(request, timeout=45, context=_context()) as response:
+            data = json.loads(response.read(2_000_000).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as err:
+        raise _http_error(err) from None
+    except ValueError:
+        raise UpstreamError("The provider returned an unreadable model list.", network=True) from None
+    except Exception as err:
+        raise _network_error(err) from None
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        items = data.get("models") if isinstance(data, dict) and isinstance(data.get("models"), list) else []
+    ids = set()
+    for m in items:
+        if isinstance(m, dict):
+            name = str(m.get("id") or m.get("name") or "")
+            ids.add(name[7:] if name.startswith("models/") else name)
+    return sorted(i for i in ids if i and not _NOT_CHAT.search(i))
+
+
+_NOT_PREFERRED = re.compile(r"preview|lite|image|thinking|exp\b|audio|realtime|search|live|vision|instruct-\d|nano", re.I)
+_RULES = {
+    "gemini": [r"^gemini-[\d.]+-flash$", r"^gemini-[\d.]+-flash", r"flash", r"pro"],
+    "anthropic": [r"haiku", r"sonnet"],
+    "openai": [r"^gpt-[\d.o]+-mini$", r"^gpt-[\d.o]+$"],
+}
+
+
+def _version(name: str) -> tuple:
+    return tuple(float(n) for n in re.findall(r"\d+(?:\.\d+)?", name)[:3]) or (0.0,)
+
+
+def pick_model(provider: str, models: List[str], default: str = "") -> str:
+    """Chooses a sensible chat model from the list a key can use: the newest fast model for the provider."""
+    for pattern in _RULES.get(provider, []):
+        hits = [m for m in models if re.search(pattern, m) and not _NOT_PREFERRED.search(m)]
+        if hits:
+            return max(hits, key=_version)
+    if default in models:
+        return default
+    return models[0] if models else default

@@ -41,3 +41,18 @@ test('markdown escapes HTML and only links http(s)', () => {
   assert(!html.includes('href="javascript'));
   assert(html.includes('href="https://ok.dev"'));
 });
+
+test('provider detection from the key shape, never guessing shared formats', () => {
+  const d = (k) => M.detectProvider(k);
+  assert.strictEqual(d('AQ.Ab8RN6exampleexampleexample').id, 'gemini');   // Google's newer key format
+  assert.strictEqual(d('AIzaSyExampleExampleExampleExample123').id, 'gemini');
+  assert.strictEqual(d('gsk_abcdefghijklmnop').id, 'groq');
+  assert.strictEqual(d('sk-ant-api03-abcdef').id, 'anthropic');
+  assert.strictEqual(d('sk-or-v1-abcdef').id, 'openrouter');
+  assert.strictEqual(d('sk-proj-abcdef').id, 'openai');
+  assert.strictEqual(d('xai-abcdef').id, 'xai');
+  assert.strictEqual(d('csk-abcdef').id, 'cerebras');
+  const shared = d('sk-abcdef1234567890');                                   // OpenAI-style or DeepSeek: do not guess
+  assert.deepStrictEqual([shared.id, shared.sure], [null, false]);
+  assert.strictEqual(d('whatever').sure, false);
+});
