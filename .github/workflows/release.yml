@@ -11,9 +11,9 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            asset: VedantAIGateway-windows.zip
+            asset: MultiKeyFailover-windows.zip
           - os: macos-latest
-            asset: VedantAIGateway-macos.tar.gz
+            asset: MultiKeyFailover-macos.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -26,10 +26,10 @@ jobs:
       - name: Package Windows app
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist\VedantAIGateway.exe,dist\.env.example -DestinationPath ${{ matrix.asset }}
+        run: Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example -DestinationPath ${{ matrix.asset }}
       - name: Package macOS app
         if: runner.os == 'macOS'
-        run: tar -czf "${{ matrix.asset }}" -C dist VedantAIGateway .env.example
+        run: tar -czf "${{ matrix.asset }}" -C dist MultiKeyFailover .env.example
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

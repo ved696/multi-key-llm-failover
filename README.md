@@ -1,4 +1,4 @@
-# Vedant AI Gateway
+# Multi-Key LLM Failover Chat (Python)
 
 An original local-first desktop app for chatting with several model providers, switching keys when a provider fails, and tracking usage on this PC. When a key is rate-limited, out of quota or temporarily failing, the app switches to the next healthy key and **continues the same conversation with the full history**.
 
@@ -6,7 +6,7 @@ Pure Python 3.9+ (standard library; `certifi` only for HTTPS certificates). No N
 
 ## Get the app (Windows)
 
-Download `VedantAIGateway-windows.zip` from the [latest release](../../releases/latest), extract it, and double-click **VedantAIGateway.exe**. It opens in its own window; closing the window quits it. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
+Download [MultiKeyFailover-windows.zip](https://github.com/ved696/multi-key-llm-failover/releases/latest), extract it, and double-click **MultiKeyFailover.exe**. It opens in its own window; closing the window quits it. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
 
 Your keys and chats stay saved between launches. If the app window cannot open (for example the Microsoft WebView2 runtime is missing), it opens in your browser instead and shows a **Quit** button.
 
@@ -35,12 +35,12 @@ PyInstaller builds for the OS it runs on, so build once per platform.
 
 ```bash
 pip install -r requirements-dev.txt
-python build.py          # Windows: dist/VedantAIGateway.exe
+python build.py          # Windows: dist/MultiKeyFailover.exe
 ```
 
 The included GitHub workflow builds Windows and macOS packages and runs automated tests on pushes and pull requests.
 
-To publish downloadable builds, push a version tag such as `v1.0.0`. The release workflow builds the Windows `.exe` and macOS app bundle, runs the Python tests, and attaches platform archives to a GitHub Release.
+To publish downloadable builds, push a version tag such as `v1.3.1`. The release workflow builds the Windows `.exe` and macOS app bundle, runs the Python tests, and attaches platform archives to a GitHub Release.
 
 ## Connect another app through the local API
 

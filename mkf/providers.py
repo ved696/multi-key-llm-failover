@@ -19,7 +19,7 @@ from .models import KeyEntry, UpstreamError
 # Applies to connecting and to each blocking read, so it doubles as an idle timeout.
 # Give slower connections and providers more time to begin/respond before failing over.
 REQUEST_TIMEOUT_S = 120
-USER_AGENT = "VedantAIGateway/1.0"
+USER_AGENT = "MultiKeyFailover/1.0"
 MOCK_TOKEN_DELAY_S = 0.035
 
 ProviderStream = Callable[[KeyEntry, List[Dict[str, str]]], Iterator[str]]

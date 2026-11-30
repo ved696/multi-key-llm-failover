@@ -3,8 +3,8 @@
     pip install -r requirements-dev.txt
     python build.py
 
-Windows: dist/VedantAIGateway.exe, a windowed app (own window, no console, own icon).
-Other systems: dist/VedantAIGateway, which opens in your browser.
+Windows: dist/MultiKeyFailover.exe, a windowed app (own window, no console, own icon).
+Other systems: dist/MultiKeyFailover, which opens in your browser.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def main() -> int:
     windows = sys.platform == "win32"
     cmd = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
-        "--name", "VedantAIGateway",
+        "--name", "MultiKeyFailover",
         "--add-data", f"{ROOT / 'mkf' / 'static'}{os.pathsep}mkf/static",   # the app's screens
         "--collect-data", "certifi",                                         # CA bundle for HTTPS to providers
     ]
@@ -40,7 +40,7 @@ def main() -> int:
 
     dist = ROOT / "dist"
     shutil.copy(ROOT / ".env.example", dist / ".env.example")
-    exe = dist / ("VedantAIGateway.exe" if windows else "VedantAIGateway")
+    exe = dist / ("MultiKeyFailover.exe" if windows else "MultiKeyFailover")
     print(f"\nBuilt {exe}\nOptional server-side keys go in .env.local next to the app (see .env.example).")
     return 0
 

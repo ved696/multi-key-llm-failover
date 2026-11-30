@@ -35,7 +35,7 @@ def static_dir() -> Path:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "VedantAIGateway/" + __version__
+    server_version = "MultiKeyFailover/" + __version__
     server: "AppServer"  # type: ignore[assignment]
 
     def log_message(self, *args) -> None:  # keeps stdout/stderr clean; bodies (with keys) are never logged

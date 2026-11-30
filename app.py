@@ -20,7 +20,7 @@ from mkf.server import APP_ID, make_server
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765  # fixed on purpose: the window keeps keys and chats per address (host:port)
-TITLE = "Vedant AI Gateway"
+TITLE = "Multi-Key LLM Failover"
 
 
 def running_instance(port: int) -> Optional[dict]:

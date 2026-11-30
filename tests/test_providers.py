@@ -104,7 +104,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(SEEN[0]["path"], "/ok/chat/completions")
         self.assertEqual(SEEN[0]["auth"], "Bearer sk-live-SECRETSECRET")
         self.assertTrue(SEEN[0]["payload"]["stream"])
-        self.assertTrue(SEEN[0]["ua"].startswith("VedantAIGateway"))
+        self.assertTrue(SEEN[0]["ua"].startswith("MultiKeyFailover"))
 
     def test_429_carries_retry_after(self):
         e = self.err(stream_openai_compatible, entry("limit"))

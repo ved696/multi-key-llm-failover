@@ -26,24 +26,24 @@ jobs:
       - name: Smoke test the built app (server, screens, bundled certificates)
         shell: pwsh
         run: |
-          Start-Process -FilePath dist\VedantAIGateway.exe -ArgumentList "--no-browser","--port","8790"
+          Start-Process -FilePath dist\MultiKeyFailover.exe -ArgumentList "--no-browser","--port","8790"
           Start-Sleep -Seconds 15
           $h = Invoke-RestMethod http://127.0.0.1:8790/api/health
           if ($h.app -ne "multi-key-llm-failover") { throw "health check failed" }
           $page = Invoke-WebRequest http://127.0.0.1:8790/ -UseBasicParsing
-          if ($page.Content -notmatch "Vedant AI Gateway") { throw "UI not served" }
+          if ($page.Content -notmatch "Failover Chat") { throw "UI not served" }
           Write-Host "Server OK, version $($h.version)"
-          Stop-Process -Name VedantAIGateway -Force
+          Stop-Process -Name MultiKeyFailover -Force
       - name: Window smoke test (informational)
         continue-on-error: true
         shell: pwsh
         run: |
-          Start-Process -FilePath dist\VedantAIGateway.exe -ArgumentList "--port","8791"
+          Start-Process -FilePath dist\MultiKeyFailover.exe -ArgumentList "--port","8791"
           Start-Sleep -Seconds 20
           $h = Invoke-RestMethod http://127.0.0.1:8791/api/health
           Write-Host "native window mode: $($h.native)"
-          Stop-Process -Name VedantAIGateway -Force
+          Stop-Process -Name MultiKeyFailover -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: VedantAIGateway-windows
-          path: dist/VedantAIGateway.exe
+          name: MultiKeyFailover-windows
+          path: dist/MultiKeyFailover.exe
