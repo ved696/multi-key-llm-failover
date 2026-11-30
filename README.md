@@ -54,11 +54,11 @@ From the project folder, after you have made and saved your changes:
 git add .
 git commit -m "Describe the change"
 git push origin main
-git tag v1.3.7
-git push origin v1.3.7
+git tag v1.3.8
+git push origin v1.3.8
 ```
 
-Use the next unused version tag each time (for example, `v1.3.8` after `v1.3.7`). Pushing the tag starts GitHub Actions. Once its **Build and publish desktop installers** run succeeds, GitHub automatically publishes these files on the Releases page:
+Use the next unused version tag each time (for example, `v1.3.9` after `v1.3.8`). Pushing the tag starts GitHub Actions. Once its **Build and publish desktop installers** run succeeds, GitHub automatically publishes these files on the Releases page:
 
 - `MultiKeyFailover-Setup-windows-x64.exe` installs the app and registers it in Windows Installed apps.
 - `MultiKeyFailover-linux-amd64.deb` installs the app and adds it to the Linux Applications menu.

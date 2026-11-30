@@ -46,6 +46,7 @@ jobs:
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          Copy-Item dist-installer\MultiKeyFailover-Setup-windows-x64.exe .\MultiKeyFailover-Setup-windows-x64.exe
       - name: Package Linux Debian application
         if: matrix.platform == 'linux'
         shell: bash
@@ -92,7 +93,7 @@ jobs:
         with:
           name: MultiKeyFailover-${{ matrix.platform }}
           path: |
-            dist-installer/MultiKeyFailover-Setup-windows-x64.exe
+            MultiKeyFailover-Setup-windows-x64.exe
             MultiKeyFailover-linux-amd64.deb
             MultiKeyFailover-macos.pkg
             MultiKeyFailover-macos.dmg
