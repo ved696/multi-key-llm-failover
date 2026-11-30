@@ -30,7 +30,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item dist\MultiKeyFailover.exe .\MultiKeyFailover.exe
-          Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example -DestinationPath MultiKeyFailover-windows.zip
+          Copy-Item LICENSE .\MultiKeyFailover-license.txt
+          Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example,LICENSE -DestinationPath MultiKeyFailover-windows.zip
       - name: Package Linux Debian installer
         if: matrix.platform == 'linux'
         shell: bash
@@ -40,6 +41,7 @@ jobs:
           root="package-root"
           install -D -m 0755 dist/MultiKeyFailover "$root/usr/bin/multikeyfailover"
           install -D -m 0644 .env.example "$root/usr/share/doc/multi-key-llm-failover/env.example"
+          install -D -m 0644 LICENSE "$root/usr/share/doc/multi-key-llm-failover/copyright"
           install -D -m 0644 assets/icon.png "$root/usr/share/icons/hicolor/256x256/apps/multi-key-llm-failover.png"
           install -D -m 0644 /dev/stdin "$root/usr/share/applications/multi-key-llm-failover.desktop" <<'EOF'
           [Desktop Entry]
@@ -64,12 +66,15 @@ jobs:
           dpkg-deb --root-owner-group --build "$root" MultiKeyFailover-linux-amd64.deb
       - name: Package macOS download
         if: matrix.platform == 'macos'
-        run: tar -czf MultiKeyFailover-macos.tar.gz -C dist MultiKeyFailover .env.example
+        run: |
+          cp LICENSE dist/LICENSE
+          tar -czf MultiKeyFailover-macos.tar.gz -C dist MultiKeyFailover .env.example LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: MultiKeyFailover-${{ matrix.platform }}
           path: |
             MultiKeyFailover.exe
+            MultiKeyFailover-license.txt
             MultiKeyFailover-windows.zip
             MultiKeyFailover-linux-amd64.deb
             MultiKeyFailover-macos.tar.gz
@@ -86,3 +91,4 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
+          overwrite_files: true

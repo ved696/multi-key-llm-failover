@@ -48,11 +48,11 @@ From the project folder, after you have made and saved your changes:
 git add .
 git commit -m "Describe the change"
 git push origin main
-git tag v1.3.2
-git push origin v1.3.2
+git tag v1.3.4
+git push origin v1.3.4
 ```
 
-Use the next unused version tag each time (for example, `v1.3.3` after `v1.3.2`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
+Use the next unused version tag each time (for example, `v1.3.5` after `v1.3.4`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
 
 - `MultiKeyFailover.exe` and `MultiKeyFailover-windows.zip` for Windows.
 - `MultiKeyFailover-linux-amd64.deb` for 64-bit Debian/Ubuntu Linux. Install it with `sudo apt install ./MultiKeyFailover-linux-amd64.deb`.
@@ -199,4 +199,4 @@ tests/                  unittest suite (+ tests/ui for Node)
 
 ## License
 
-MIT
+Copyright (c) 2026 Vedant Jadhav
