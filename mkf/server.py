@@ -10,7 +10,7 @@ import uuid
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 from urllib.parse import urlparse
 
 from . import __version__
@@ -89,14 +89,15 @@ class Handler(BaseHTTPRequestHandler):
             keys = [k.to_dict(include_secret=False) for k in self.server.settings.env_pool]
             return self._json(200, {"keys": keys, "warnings": self.server.settings.warnings})
         if path == "/api/models/access":
-            return self._json(200, {"models": self.server.tracker.api_model_rows(self.server.settings.env_pool)})
+            return self._json(200, {"models": self.server.tracker.api_model_rows(self.server.gateway_keys())})
         if path == "/api/analytics":
             return self._json(200, {"calls": self.server.tracker.recent()})
         if path == "/v1/models":
             if not self._gateway_authorized():
                 return self._json(401, {"error": {"message": "Invalid or missing gateway API key.", "type": "authentication_error"}})
-            available_keys = {k.id for k in self.server.settings.env_pool if k.enabled and k.api_key}
-            catalog = self.server.tracker.api_model_rows(self.server.settings.env_pool)
+            keys = self.server.gateway_keys()
+            available_keys = {k.id for k in keys if k.enabled and k.api_key}
+            catalog = self.server.tracker.api_model_rows(keys)
             models = sorted({item["id"] for item in catalog if item["enabled"] and available_keys.intersection(item["keyIds"])})
             if models:
                 models.insert(0, "auto")
@@ -136,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._refresh_api_models()
         if path == "/api/models/access":
             return self._set_api_model_access(body)
+        if path == "/api/gateway/pool":
+            return self._sync_browser_gateway_pool(body)
         if path == "/api/focus" and self.server.on_focus:
             try:
                 self.server.on_focus()
@@ -171,17 +174,17 @@ class Handler(BaseHTTPRequestHandler):
             messages.append({"role": message["role"], "content": message["content"]})
         if model == "auto":
             blocked = self.server.tracker.blocked_api_models()
-            candidates = [k for k in self.server.settings.env_pool if k.enabled and k.api_key and k.model not in blocked]
+            candidates = [k for k in self.server.gateway_keys() if k.enabled and k.api_key and k.model not in blocked]
         else:
             key_ids = set(self.server.tracker.api_model_key_ids(model))
             model_id = model
             if not key_ids:
-                for key in self.server.settings.env_pool:
+                for key in self.server.gateway_keys():
                     if model == f"{key.provider}/{key.model}":
                         model_id = key.model
                         key_ids.update(self.server.tracker.api_model_key_ids(model_id))
             candidates, seen = [], set()
-            for key in self.server.settings.env_pool:
+            for key in self.server.gateway_keys():
                 identity = (key.provider, key.kind, key.base_url, key.api_key, model_id)
                 if key.enabled and key.api_key and key.id in key_ids and identity not in seen:
                     candidates.append(replace(key, model=model_id))
@@ -283,9 +286,9 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _refresh_api_models(self) -> None:
-        keys = self.server.settings.env_pool
+        keys = self.server.gateway_keys()
         if not keys:
-            return self._json(200, {"models": [], "warnings": ["Add server-side keys in .env.local to manage API models."]})
+            return self._json(200, {"models": [], "warnings": ["Add an API key in the app or .env.local to manage API models."]})
         groups = {}
         for key in keys:
             groups.setdefault((key.provider, key.kind, key.base_url, key.api_key), []).append(key)
@@ -311,11 +314,29 @@ class Handler(BaseHTTPRequestHandler):
         model = body["model"].strip()
         if not model or len(model) > 300:
             return self._json(400, {"error": "Model name must be between 1 and 300 characters."})
-        known = {item["id"] for item in self.server.tracker.api_model_rows(self.server.settings.env_pool)}
+        keys = self.server.gateway_keys()
+        known = {item["id"] for item in self.server.tracker.api_model_rows(keys)}
         if model not in known:
             return self._json(404, {"error": "That model is not in the configured API model list. Refresh the list first."})
         self.server.tracker.set_api_model_enabled(model, body["enabled"])
-        self._json(200, {"ok": True, "models": self.server.tracker.api_model_rows(self.server.settings.env_pool)})
+        self._json(200, {"ok": True, "models": self.server.tracker.api_model_rows(keys)})
+
+    def _sync_browser_gateway_pool(self, body: object) -> None:
+        raw_keys = body.get("keys") if isinstance(body, dict) else None
+        if not isinstance(raw_keys, list) or len(raw_keys) > 100:
+            return self._json(400, {"error": "keys must be an array with at most 100 entries."})
+        entries = []
+        for index, raw in enumerate(raw_keys):
+            try:
+                entry = normalize_entry(raw, index)
+            except ValueError as err:
+                return self._json(400, {"error": f"Invalid key entry: {err}"})
+            if entry.api_key:
+                entry.source = "browser"
+                entries.append(entry)
+        self.server.browser_gateway_pool = entries
+        self.server.tracker.ensure_api_models(self.server.gateway_keys())
+        self._json(200, {"ok": True, "count": len(entries)})
 
     def _models(self, body: object) -> None:
         try:
@@ -352,11 +373,16 @@ class AppServer(ThreadingHTTPServer):
     def __init__(self, address, settings: Settings, tracker_path: Optional[Path] = None):
         super().__init__(address, Handler)
         self.settings = settings
+        self.browser_gateway_pool: List[KeyEntry] = []
         self.tracker = Tracker(tracker_path or (data_dir() / "usage.sqlite3"))
         self.tracker.ensure_api_models(settings.env_pool)
         self.native = False     # True when running inside the desktop window
         self.on_quit = None     # set by the launcher in browser mode
         self.on_focus = None    # set by the launcher in window mode
+
+
+    def gateway_keys(self) -> List[KeyEntry]:
+        return self.settings.env_pool + self.browser_gateway_pool
 
 
 def make_server(host: str, port: int, settings: Settings, tracker_path: Optional[Path] = None) -> AppServer:

@@ -130,6 +130,22 @@ class ServerTests(unittest.TestCase):
         }, headers))
         self.assertIn("Hello from", reply["choices"][0]["message"]["content"])
 
+    def test_browser_added_key_is_available_to_the_local_gateway(self):
+        headers = {"Authorization": "Bearer test-gateway-secret"}
+        entry = {"id": "browser-mock-key", "label": "App-added test key", "provider": "mock",
+                 "model": "mock-ok", "apiKey": "browser-local-secret", "priority": 1}
+        try:
+            self.post("/api/gateway/pool", {"keys": [entry]})
+            self.post("/api/models/refresh", {})
+            models = json.load(urllib.request.urlopen(urllib.request.Request(self.base + "/v1/models", headers=headers)))
+            self.assertIn("mock-ok", {m["id"] for m in models["data"]})
+            reply = json.load(self.post("/v1/chat/completions", {
+                "model": "mock-ok", "messages": [{"role": "user", "content": "hello"}]
+            }, headers))
+            self.assertIn("Hello from", reply["choices"][0]["message"]["content"])
+        finally:
+            self.post("/api/gateway/pool", {"keys": []})
+
     def test_rejects_foreign_origin_wrong_host_and_bad_input(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.post("/api/chat", {"messages": [], "pool": []}, {"Origin": "https://evil.example"})

@@ -57,7 +57,7 @@
         <button class="btn" data-action="close-api-models">Close</button>
       </header>
       <div class="api-models-body">
-        <p class="notice">Only server-side keys in <code>.env.local</code> appear here. Refresh to discover models your providers allow. Blocking a model removes it from <code>/v1/models</code> and rejects requests for it.</p>
+        <p class="notice">Refresh to discover models available to keys added in this app or <code>.env.local</code>. Browser-added keys are shared only with this local gateway while the app is running. Blocking a model removes it from <code>/v1/models</code> and rejects requests for it.</p>
         <div class="api-model-toolbar"><span class="muted">Model access</span><button class="btn" data-action="refresh-api-models">Refresh models</button></div>
         <ul id="api-model-warnings" class="notice hidden"></ul>
         <div id="api-model-list" class="api-model-list"></div>

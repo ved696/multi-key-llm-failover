@@ -55,6 +55,7 @@ function mount(storage) {
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
       if (url === '/api/pool/env') return { ok: false };
+      if (url === '/api/gateway/pool') return { ok: true, json: async () => ({ ok: true }) };
       if (url === '/api/models/access' && options.method === 'POST') {
         const change = JSON.parse(options.body);
         const item = apiModels.find((model) => model.id === change.model);
@@ -112,8 +113,12 @@ test('New chat preserves earlier conversations across restart and allows reopeni
 
 test('API models screen lets users block a model from the local gateway', async () => {
   const mounted = mount(new Map());
+  mounted.window.__mkf.state.keys = [{ id: 'browser-key', source: 'browser', apiKey: 'local-test-key', model: 'provider-model' }];
   click(mounted, 'open-api-models');
   await new Promise(setImmediate);
+  const synced = mounted.requests.find((request) => request.url === '/api/gateway/pool');
+  assert.ok(synced, 'browser-added keys are synchronized to the loopback gateway');
+  assert.equal(JSON.parse(synced.options.body).keys[0].apiKey, 'local-test-key');
   assert.match(mounted.element('#api-model-list').innerHTML, /provider-model/);
   assert.match(mounted.element('#api-model-list').innerHTML, />On<\/b>/);
 

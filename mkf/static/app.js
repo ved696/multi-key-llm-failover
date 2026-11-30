@@ -87,6 +87,7 @@
   function setKeys(fn) {
     state.keys = fn(state.keys);
     savePool();
+    syncGatewayPool();
     renderHeader();
     renderList();
   }
@@ -248,7 +249,7 @@
   function openApiModels() {
     state.apiModelsOpen = true;
     $('#api-models-root').classList.remove('hidden');
-    fetchApiModels(false);
+    syncGatewayPool().then(() => fetchApiModels(false));
   }
 
   function closeApiModels() {
@@ -273,6 +274,17 @@
       state.apiModelWarnings = [err.message || 'Could not update model access.'];
     }
     renderApiModels();
+  }
+
+  async function syncGatewayPool() {
+    const keys = state.keys.filter((key) => key.source !== 'env' && key.apiKey);
+    try {
+      const response = await fetch('/api/gateway/pool', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys })
+      });
+      return response.ok;
+    } catch (e) { return false; }
   }
 
   function updateMessage(m) {
@@ -309,6 +321,7 @@
   function mergePatch(patch) {
     state.keys = state.keys.map((k) => (k.id === patch.id ? Object.assign({}, k, patch) : k));
     savePool();
+    syncGatewayPool();
     renderHeader();
     if (state.drawer) renderList();
   }
@@ -850,7 +863,7 @@
         .map((k) => { const e = envKeys.find((x) => x.id === k.id); return k.source === 'env' && e ? Object.assign({}, k, { label: e.label, provider: e.provider, kind: e.kind, baseUrl: e.baseUrl, model: e.model }) : k; });
       const added = envKeys.filter((e) => !known.has(e.id)).map((e) => M.normalizeEntry(Object.assign({}, e, { source: 'env' })));
       state.keys = added.length ? M.appendEntries(kept, added) : kept;
-      savePool(); renderHeader(); renderList();
+      savePool(); syncGatewayPool(); renderHeader(); renderList();
       if (data.warnings && data.warnings.length) { state.notes = data.warnings; renderNotes(); }
     } catch (e) { /* no server-side keys */ }
   }
