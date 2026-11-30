@@ -11,6 +11,7 @@
     <header class="top">
       <h1>Failover Chat</h1>
       <div class="top-actions">
+        <button id="history-btn" class="btn" data-action="open-history">Chats</button>
         <button class="btn" data-action="analytics">Analytics</button>
         <button id="keys-btn" class="btn" data-action="open-drawer" aria-label="Open key manager"></button>
         <button id="new-btn" class="btn" data-action="new-chat">New chat</button>
@@ -36,6 +37,16 @@
       </div>
       <p class="note">Chat history and keys are stored in this browser (localStorage) and never leave your computer except to reach your providers.</p>
     </footer>
+  </div>
+
+  <div id="history-root" class="backdrop hidden" role="presentation">
+    <aside class="drawer history-drawer" role="dialog" aria-modal="true" aria-label="Saved chats">
+      <header class="drawer-head">
+        <div><h2>Saved chats</h2><p class="muted">Your conversations stay on this PC.</p></div>
+        <button class="btn" data-action="close-history">Close</button>
+      </header>
+      <div id="history-list" class="history-list"></div>
+    </aside>
   </div>
 
   <div id="drawer-root" class="backdrop hidden">

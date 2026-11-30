@@ -4,13 +4,14 @@
   const M = window.MKF;
   const esc = M.esc;
   const POOL_KEY = 'mkf.pool.v1';
-  const CHAT_KEY = 'mkf.chat.v1';
+  const CHAT_KEY = 'mkf.chats.v1';
+  const LEGACY_CHAT_KEY = 'mkf.chat.v1';
   const $ = (sel) => document.querySelector(sel);
   const raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(f, 16);
 
   const state = {
-    keys: [], cooldownSeconds: 60, messages: [], streaming: false, controller: null, streamMsg: null,
-    drawer: false, mode: { t: 'list' }, testing: {}, results: {}, notes: [], now: Date.now(), analytics: [], range: '24h', analyticsView: false
+    keys: [], cooldownSeconds: 60, messages: [], conversations: [], activeChatId: '', streaming: false, controller: null, streamMsg: null,
+    drawer: false, historyOpen: false, mode: { t: 'list' }, testing: {}, results: {}, notes: [], now: Date.now(), analytics: [], range: '24h', analyticsView: false
   };
 
   const KIND_TEXT = {
@@ -26,7 +27,61 @@
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked or full */ }
   }
   const savePool = () => save(POOL_KEY, { keys: state.keys, cooldownSeconds: state.cooldownSeconds });
-  const saveChat = () => { if (!state.streaming) save(CHAT_KEY, state.messages); };
+  function cleanMessages(messages) {
+    return (Array.isArray(messages) ? messages : []).map((m) =>
+      m && m.meta && m.meta.streaming
+        ? Object.assign({}, m, { meta: Object.assign({}, m.meta, { streaming: false, stopped: true }) })
+        : m);
+  }
+
+  function chatTitle(messages) {
+    const first = (messages || []).find((m) => m.role === 'user' && m.content);
+    if (!first) return 'New chat';
+    const title = first.content.trim().replace(/\s+/g, ' ');
+    return title.length > 56 ? title.slice(0, 55) + '\u2026' : title;
+  }
+
+  function saveChatData() {
+    state.conversations = state.conversations
+      .filter((c) => c.messages && c.messages.length)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    save(CHAT_KEY, { activeId: state.activeChatId, conversations: state.conversations });
+    renderHeader();
+    if (state.historyOpen) renderHistory();
+  }
+
+  function persistConversation(chatId, messages) {
+    if (!chatId) return;
+    const savedMessages = Array.isArray(messages) ? messages.slice() : [];
+    const index = state.conversations.findIndex((c) => c.id === chatId);
+    if (!savedMessages.length) {
+      if (index >= 0) state.conversations.splice(index, 1);
+      saveChatData();
+      return;
+    }
+    const existing = index >= 0 ? state.conversations[index] : null;
+    const now = Date.now();
+    const conversation = {
+      id: chatId,
+      title: chatTitle(savedMessages),
+      createdAt: existing ? existing.createdAt : now,
+      updatedAt: now,
+      messages: savedMessages
+    };
+    if (index >= 0) state.conversations[index] = conversation;
+    else state.conversations.push(conversation);
+    saveChatData();
+  }
+
+  function interruptCurrentRun() {
+    if (state.controller) state.controller.abort();
+    state.controller = null;
+    state.streaming = false;
+    state.streamMsg = null;
+    state.messages = cleanMessages(state.messages);
+    persistConversation(state.activeChatId, state.messages);
+    setComposer();
+  }
 
   function setKeys(fn) {
     state.keys = fn(state.keys);
@@ -44,6 +99,7 @@
     $('#keys-btn').innerHTML = '<span class="dot ' + (active ? 'ok' : 'bad') + '"></span>' + label +
       '<span class="muted">' + avail.length + '/' + state.keys.length + '</span>';
     $('#new-btn').disabled = !state.messages.length;
+    $('#history-btn').textContent = 'Chats' + (state.conversations.length ? ' (' + state.conversations.length + ')' : '');
   }
 
   function setComposer() {
@@ -107,6 +163,47 @@
     scrollDown();
   }
 
+  function renderHistory() {
+    const root = $('#history-list');
+    const conversations = state.conversations.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!conversations.length) {
+      root.innerHTML = '<p class="empty-history">No saved chats yet. Your conversations will appear here.</p>';
+      return;
+    }
+    root.innerHTML = conversations.map((c) =>
+      '<button type="button" class="history-item' + (c.id === state.activeChatId ? ' active' : '') + '" data-action="select-chat" data-id="' + esc(c.id) + '">' +
+      '<span class="history-title">' + esc(c.title || 'New chat') + '</span>' +
+      '<span class="history-meta">' + new Date(c.updatedAt || c.createdAt).toLocaleString() + ' \u00b7 ' + c.messages.length + ' messages</span>' +
+      '</button>').join('');
+  }
+
+  function openHistory() {
+    state.historyOpen = true;
+    renderHistory();
+    $('#history-root').classList.remove('hidden');
+  }
+
+  function closeHistory() {
+    state.historyOpen = false;
+    $('#history-root').classList.add('hidden');
+  }
+
+  function selectConversation(id) {
+    const conversation = state.conversations.find((c) => c.id === id);
+    if (!conversation) return;
+    if (id !== state.activeChatId) {
+      interruptCurrentRun();
+      state.activeChatId = id;
+      state.messages = cleanMessages(conversation.messages);
+      state.streaming = false;
+      saveChatData();
+      renderMessages();
+      setComposer();
+    }
+    closeHistory();
+    renderHeader();
+  }
+
   function updateMessage(m) {
     const el = document.getElementById('msg-' + m.id);
     if (!el) { renderMessages(); return; }
@@ -146,13 +243,16 @@
   }
 
   async function run(history) {
+    const chatId = state.activeChatId;
     const msg = { id: M.uid('msg'), role: 'assistant', content: '', createdAt: Date.now(), meta: { failovers: [], streaming: true } };
-    state.messages = history.concat([msg]);
+    const messages = history.concat([msg]);
+    state.messages = messages;
     state.streamMsg = msg;
     const controller = new AbortController();
     state.controller = controller;
     state.streaming = true;
     renderMessages(); renderHeader(); setComposer();
+    persistConversation(chatId, messages);
     let finished = false;
     try {
       const res = await fetch('/api/chat', {
@@ -194,11 +294,14 @@
       else msg.meta.error = err && err.message ? err.message : 'Request failed.';
     } finally {
       msg.meta.streaming = false;
-      state.streaming = false;
-      state.controller = null;
-      state.streamMsg = null;
-      updateMessage(msg);
-      setComposer(); renderHeader(); saveChat();
+      persistConversation(chatId, messages);
+      if (state.activeChatId === chatId) {
+        state.streaming = false;
+        if (state.controller === controller) state.controller = null;
+        state.streamMsg = null;
+        updateMessage(msg);
+        setComposer(); renderHeader();
+      }
     }
   }
 
@@ -220,9 +323,10 @@
   }
 
   function newChat() {
-    if (state.controller) state.controller.abort();
+    interruptCurrentRun();
+    state.activeChatId = M.uid('chat');
     state.messages = [];
-    save(CHAT_KEY, []);
+    saveChatData();
     renderMessages(); renderHeader();
   }
 
@@ -567,6 +671,9 @@
   const actions = {
     analytics: () => toggleAnalytics(),
     'analytics-refresh': () => loadAnalytics(),
+    'open-history': () => openHistory(),
+    'close-history': () => closeHistory(),
+    'select-chat': (el) => selectConversation(el.dataset.id),
     'open-drawer': () => openDrawer(),
     'close-drawer': () => closeDrawer(),
     'new-chat': () => newChat(),
@@ -616,6 +723,7 @@
     const el = e.target.closest('[data-action]');
     if (el && actions[el.dataset.action]) { actions[el.dataset.action](el); return; }
     if (e.target.id === 'drawer-root') closeDrawer();
+    if (e.target.id === 'history-root') closeHistory();
   });
   document.addEventListener('submit', (e) => {
     if (e.target.id === 'key-form') { e.preventDefault(); saveForm(); }
@@ -646,6 +754,7 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.drawer) closeDrawer();
+    if (e.key === 'Escape' && state.historyOpen) closeHistory();
     if (e.target.id === 'input' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   $('#input').addEventListener('input', autosize);
@@ -673,14 +782,35 @@
     const pool = load(POOL_KEY, { keys: [], cooldownSeconds: 60 });
     state.keys = Array.isArray(pool.keys) ? pool.keys : [];
     state.cooldownSeconds = pool.cooldownSeconds || 60;
-    const chat = load(CHAT_KEY, []);
-    state.messages = (Array.isArray(chat) ? chat : []).map((m) =>
-      m.meta && m.meta.streaming ? Object.assign({}, m, { meta: Object.assign({}, m.meta, { streaming: false, stopped: true }) }) : m);
+    const savedChats = load(CHAT_KEY, null);
+    if (savedChats && Array.isArray(savedChats.conversations)) {
+      state.conversations = savedChats.conversations
+        .filter((c) => c && typeof c.id === 'string' && Array.isArray(c.messages))
+        .map((c) => Object.assign({}, c, { messages: cleanMessages(c.messages) }));
+      state.activeChatId = savedChats.activeId || '';
+    } else {
+      const legacy = load(LEGACY_CHAT_KEY, []);
+      if (Array.isArray(legacy) && legacy.length) {
+        const id = M.uid('chat');
+        state.conversations = [{ id, title: chatTitle(legacy), createdAt: Date.now(), updatedAt: Date.now(), messages: cleanMessages(legacy) }];
+        state.activeChatId = id;
+      }
+    }
+    if (!state.activeChatId || !state.conversations.some((c) => c.id === state.activeChatId)) {
+      state.activeChatId = state.conversations[0] ? state.conversations[0].id : M.uid('chat');
+    }
+    const active = state.conversations.find((c) => c.id === state.activeChatId);
+    state.messages = active ? active.messages : [];
+    saveChatData();
     renderMessages(); renderHeader(); setComposer();
     syncEnvKeys();
     fetch('/api/health').then((r) => r.json()).then((h) => { if (!h.native) $('#quit-btn').classList.remove('hidden'); }).catch(() => {});
     setInterval(() => { state.now = Date.now(); renderHeader(); if (state.drawer) renderList(); }, 1000);
   }
+
+  window.addEventListener('beforeunload', () => {
+    persistConversation(state.activeChatId, cleanMessages(state.messages));
+  });
 
   init();
   window.__mkf = { state }; // exposed for debugging and tests

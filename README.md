@@ -8,7 +8,7 @@ Pure Python 3.9+ (standard library; `certifi` only for HTTPS certificates). No N
 
 Download [MultiKeyFailover-windows.zip](https://github.com/ved696/multi-key-llm-failover/releases/latest), extract it, and double-click **MultiKeyFailover.exe**. It opens in its own window; closing the window quits it. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
 
-Your keys and chats stay saved between launches. If the app window cannot open (for example the Microsoft WebView2 runtime is missing), it opens in your browser instead and shows a **Quit** button.
+Your keys and chats stay saved between launches. Use **Chats** to reopen earlier conversations; **New chat** starts a separate thread without clearing them. If the app window cannot open (for example the Microsoft WebView2 runtime is missing), it opens in your browser instead and shows a **Quit** button.
 
 ## Run it from source (any OS)
 
@@ -48,11 +48,11 @@ From the project folder, after you have made and saved your changes:
 git add .
 git commit -m "Describe the change"
 git push origin main
-git tag v1.3.4
-git push origin v1.3.4
+git tag v1.3.5
+git push origin v1.3.5
 ```
 
-Use the next unused version tag each time (for example, `v1.3.5` after `v1.3.4`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
+Use the next unused version tag each time (for example, `v1.3.6` after `v1.3.5`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
 
 - `MultiKeyFailover.exe` and `MultiKeyFailover-windows.zip` for Windows.
 - `MultiKeyFailover-linux-amd64.deb` for 64-bit Debian/Ubuntu Linux. Install it with `sudo apt install ./MultiKeyFailover-linux-amd64.deb`.
@@ -64,7 +64,7 @@ The workflow builds each platform on its own GitHub runner, runs the Python test
 
 The app exposes an OpenAI-compatible API at `http://127.0.0.1:8765/v1`. Create `.env.local` next to the app by copying `.env.example`, replace the provider key examples with your own, and set `LLM_GATEWAY_API_KEY` to a long private value. In the other app, use that URL as its OpenAI base URL and the gateway key as its API key. Use a model shown by `GET /v1/models`; use `auto` to let the pool try all enabled server-side keys in priority order. Chat requests support streaming and non-streaming replies. Streaming responses are buffered until one provider finishes so a mid-response failover never splices two answers. The endpoint is bound to this PC only, requires the gateway bearer key, and records request totals and estimated token usage in local analytics.
 
-Browser-added keys are kept in that browser and power the built-in chat. Keys in `.env.local` are server-side keys available to connected clients. Usage values are estimates when providers do not report token metadata.
+Browser-added keys and conversations are kept in that browser's local storage and power the built-in chat. Keys in `.env.local` are server-side keys available to connected clients. Usage values are estimates when providers do not report token metadata.
 
 ## How failover works
 
@@ -152,7 +152,7 @@ Mock models: `mock-ok`, `mock-429`, `mock-quota`, `mock-500`, `mock-401`, `mock-
 
 ```bash
 python -m unittest discover -s tests -v     # router, adapters (fake HTTP upstream), server, security checks
-node --test tests/ui/lib.test.js            # optional: UI helpers (Node 18+, no dependencies)
+node --test tests/ui/lib.test.js tests/ui/chat-history.test.js  # UI helpers and chat retention (Node 18+, no dependencies)
 ```
 
 ## Project structure
