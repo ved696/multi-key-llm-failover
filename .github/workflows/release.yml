@@ -11,9 +11,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            asset: MultiKeyFailover-windows.zip
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
           - os: macos-latest
-            asset: MultiKeyFailover-macos.tar.gz
+            platform: macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -23,17 +25,55 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m unittest discover -s tests -v
       - run: python build.py
-      - name: Package Windows app
-        if: runner.os == 'Windows'
+      - name: Package Windows downloads
+        if: matrix.platform == 'windows'
         shell: pwsh
-        run: Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example -DestinationPath ${{ matrix.asset }}
-      - name: Package macOS app
-        if: runner.os == 'macOS'
-        run: tar -czf "${{ matrix.asset }}" -C dist MultiKeyFailover .env.example
+        run: |
+          Copy-Item dist\MultiKeyFailover.exe .\MultiKeyFailover.exe
+          Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example -DestinationPath MultiKeyFailover-windows.zip
+      - name: Package Linux Debian installer
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          root="package-root"
+          install -D -m 0755 dist/MultiKeyFailover "$root/usr/bin/multikeyfailover"
+          install -D -m 0644 .env.example "$root/usr/share/doc/multi-key-llm-failover/env.example"
+          install -D -m 0644 assets/icon.png "$root/usr/share/icons/hicolor/256x256/apps/multi-key-llm-failover.png"
+          install -D -m 0644 /dev/stdin "$root/usr/share/applications/multi-key-llm-failover.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Multi-Key LLM Failover
+          Comment=Local chat app with automatic LLM key failover
+          Exec=/usr/bin/multikeyfailover
+          Icon=multi-key-llm-failover
+          Terminal=false
+          Categories=Network;Chat;
+          EOF
+          install -D -m 0644 /dev/stdin "$root/DEBIAN/control" <<EOF
+          Package: multi-key-llm-failover
+          Version: ${version}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Vedant Jadhav
+          Description: Local-first multi-provider LLM chat with automatic key failover
+           A desktop chat app and local usage tracker for multiple LLM providers.
+          EOF
+          dpkg-deb --root-owner-group --build "$root" MultiKeyFailover-linux-amd64.deb
+      - name: Package macOS download
+        if: matrix.platform == 'macos'
+        run: tar -czf MultiKeyFailover-macos.tar.gz -C dist MultiKeyFailover .env.example
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: MultiKeyFailover-${{ matrix.platform }}
+          path: |
+            MultiKeyFailover.exe
+            MultiKeyFailover-windows.zip
+            MultiKeyFailover-linux-amd64.deb
+            MultiKeyFailover-macos.tar.gz
+          if-no-files-found: ignore
 
   publish:
     needs: build

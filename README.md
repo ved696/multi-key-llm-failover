@@ -38,9 +38,27 @@ pip install -r requirements-dev.txt
 python build.py          # Windows: dist/MultiKeyFailover.exe
 ```
 
-The included GitHub workflow builds Windows and macOS packages and runs automated tests on pushes and pull requests.
+The included GitHub workflow runs automated tests on pushes and pull requests. A version-tag push builds Windows, Linux, and macOS downloads.
 
-To publish downloadable builds, push a version tag such as `v1.3.1`. The release workflow builds the Windows `.exe` and macOS app bundle, runs the Python tests, and attaches platform archives to a GitHub Release.
+### Publish a GitHub release
+
+From the project folder, after you have made and saved your changes:
+
+```bash
+git add .
+git commit -m "Describe the change"
+git push origin main
+git tag v1.3.2
+git push origin v1.3.2
+```
+
+Use the next unused version tag each time (for example, `v1.3.3` after `v1.3.2`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
+
+- `MultiKeyFailover.exe` and `MultiKeyFailover-windows.zip` for Windows.
+- `MultiKeyFailover-linux-amd64.deb` for 64-bit Debian/Ubuntu Linux. Install it with `sudo apt install ./MultiKeyFailover-linux-amd64.deb`.
+- `MultiKeyFailover-macos.tar.gz` for macOS. Extract it and run the included `MultiKeyFailover` executable; it opens the app in your browser.
+
+The workflow builds each platform on its own GitHub runner, runs the Python test suite, and attaches the downloads to the tagged GitHub Release. No manual artifact download or release attachment is needed.
 
 ## Connect another app through the local API
 
