@@ -12,6 +12,7 @@
       <h1>Failover Chat</h1>
       <div class="top-actions">
         <button id="history-btn" class="btn" data-action="open-history">Chats</button>
+        <button class="btn" data-action="open-api-models">API models</button>
         <button class="btn" data-action="analytics">Analytics</button>
         <button id="keys-btn" class="btn" data-action="open-drawer" aria-label="Open key manager"></button>
         <button id="new-btn" class="btn" data-action="new-chat">New chat</button>
@@ -46,6 +47,21 @@
         <button class="btn" data-action="close-history">Close</button>
       </header>
       <div id="history-list" class="history-list"></div>
+    </aside>
+  </div>
+
+  <div id="api-models-root" class="backdrop hidden" role="presentation">
+    <aside class="drawer api-models-drawer" role="dialog" aria-modal="true" aria-label="API model access">
+      <header class="drawer-head">
+        <div><h2>API model access</h2><p class="muted">Models exposed by your local API gateway.</p></div>
+        <button class="btn" data-action="close-api-models">Close</button>
+      </header>
+      <div class="api-models-body">
+        <p class="notice">Only server-side keys in <code>.env.local</code> appear here. Refresh to discover models your providers allow. Blocking a model removes it from <code>/v1/models</code> and rejects requests for it.</p>
+        <div class="api-model-toolbar"><span class="muted">Model access</span><button class="btn" data-action="refresh-api-models">Refresh models</button></div>
+        <ul id="api-model-warnings" class="notice hidden"></ul>
+        <div id="api-model-list" class="api-model-list"></div>
+      </div>
     </aside>
   </div>
 

@@ -22,6 +22,10 @@ class Tracker:
                 client_app TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
                 attempts INTEGER NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
                 ttfb_ms INTEGER NOT NULL, failovers TEXT NOT NULL, error TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS api_models (
+                key_id TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY (key_id, model))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS blocked_api_models (
+                model TEXT PRIMARY KEY)""")
 
     @contextmanager
     def _connect(self):
@@ -49,6 +53,65 @@ class Tracker:
                  "clientIp": r["client_ip"], "clientApp": r["client_app"], "model": r["model"], "provider": r["provider"],
                  "attempts": r["attempts"], "inputTokens": r["input_tokens"], "outputTokens": r["output_tokens"],
                  "ttfbMs": r["ttfb_ms"], "failovers": json.loads(r["failovers"]), "error": r["error"]} for r in rows]
+
+    def ensure_api_models(self, keys: List[Any]) -> None:
+        """Keep configured model choices available until the provider catalog is refreshed."""
+        key_ids = [k.id for k in keys]
+        with self.lock, self._connect() as db:
+            if key_ids:
+                marks = ",".join("?" for _ in key_ids)
+                db.execute(f"DELETE FROM api_models WHERE key_id NOT IN ({marks})", key_ids)
+            else:
+                db.execute("DELETE FROM api_models")
+            db.executemany("INSERT OR IGNORE INTO api_models (key_id, model) VALUES (?, ?)",
+                           [(k.id, k.model) for k in keys if k.model])
+
+    def replace_api_models(self, key_models: Dict[str, List[str]]) -> None:
+        with self.lock, self._connect() as db:
+            ids = list(key_models)
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                db.execute(f"DELETE FROM api_models WHERE key_id IN ({marks})", ids)
+            db.executemany("INSERT OR IGNORE INTO api_models (key_id, model) VALUES (?, ?)",
+                           [(key_id, model) for key_id, models in key_models.items() for model in models[:2000]
+                            if model and len(model) <= 300])
+
+    def api_model_rows(self, keys: List[Any]) -> List[dict]:
+        by_id = {k.id: k for k in keys}
+        with self.lock, self._connect() as db:
+            rows = db.execute("SELECT key_id, model FROM api_models ORDER BY model, key_id").fetchall()
+            blocked = {r["model"] for r in db.execute("SELECT model FROM blocked_api_models").fetchall()}
+        grouped: Dict[str, dict] = {}
+        for row in rows:
+            key = by_id.get(row["key_id"])
+            if not key or not key.api_key:
+                continue
+            item = grouped.setdefault(row["model"], {"id": row["model"], "providers": set(), "keyIds": set(), "keyCount": 0, "available": False})
+            item["providers"].add(key.provider)
+            item["keyIds"].add(key.id)
+            item["keyCount"] += 1
+            item["available"] = item["available"] or key.enabled
+        return [{**item, "providers": sorted(item["providers"]), "keyIds": sorted(item["keyIds"]), "enabled": model not in blocked}
+                for model, item in sorted(grouped.items())]
+
+    def api_model_key_ids(self, model: str) -> List[str]:
+        with self.lock, self._connect() as db:
+            if db.execute("SELECT 1 FROM blocked_api_models WHERE model = ?", (model,)).fetchone():
+                return []
+            rows = db.execute("SELECT key_id FROM api_models WHERE model = ?", (model,)).fetchall()
+        return [r["key_id"] for r in rows]
+
+    def blocked_api_models(self) -> set:
+        with self.lock, self._connect() as db:
+            rows = db.execute("SELECT model FROM blocked_api_models").fetchall()
+        return {r["model"] for r in rows}
+
+    def set_api_model_enabled(self, model: str, enabled: bool) -> None:
+        with self.lock, self._connect() as db:
+            if enabled:
+                db.execute("DELETE FROM blocked_api_models WHERE model = ?", (model,))
+            else:
+                db.execute("INSERT OR IGNORE INTO blocked_api_models (model) VALUES (?)", (model,))
 
 
 def request_row(messages, events, started, client_ip="127.0.0.1", client_app="", cancelled=False):

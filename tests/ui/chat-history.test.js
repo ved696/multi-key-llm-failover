@@ -13,6 +13,8 @@ function mount(storage) {
   const elements = new Map();
   const documentEvents = {};
   const windowEvents = {};
+  const apiModels = [{ id: 'provider-model', providers: ['custom'], keyCount: 1, available: true, enabled: true }];
+  const requests = [];
   function element(selector) {
     if (!elements.has(selector)) {
       const classes = new Set(['hidden']);
@@ -50,20 +52,30 @@ function mount(storage) {
   };
   const sandbox = {
     window, document, localStorage,
-    fetch: async (url) => url === '/api/pool/env'
-      ? { ok: false }
-      : { json: async () => ({ native: true }) },
+    fetch: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (url === '/api/pool/env') return { ok: false };
+      if (url === '/api/models/access' && options.method === 'POST') {
+        const change = JSON.parse(options.body);
+        const item = apiModels.find((model) => model.id === change.model);
+        item.enabled = change.enabled;
+        return { ok: true, json: async () => ({ models: apiModels }) };
+      }
+      if (url === '/api/models/access') return { ok: true, json: async () => ({ models: apiModels }) };
+      if (url === '/api/models/refresh') return { ok: true, json: async () => ({ models: apiModels, warnings: [] }) };
+      return { json: async () => ({ native: true }) };
+    },
     setInterval: () => 0,
     AbortController,
     console, Date, JSON, Math, setTimeout, clearTimeout
   };
   vm.runInNewContext(lib, sandbox, { filename: 'lib.js' });
   vm.runInNewContext(app, sandbox, { filename: 'app.js' });
-  return { window, document, documentEvents, windowEvents, localStorage, element };
+  return { window, document, documentEvents, windowEvents, localStorage, element, requests };
 }
 
 function click(mounted, action, id) {
-  const button = { dataset: { action, id } };
+  const button = { dataset: { action, id, model: id } };
   mounted.documentEvents.click({ target: { closest: (selector) => selector === '[data-action]' ? button : null } });
 }
 
@@ -96,4 +108,18 @@ test('New chat preserves earlier conversations across restart and allows reopeni
   click(second, 'select-chat', oldId);
   assert.equal(second.window.__mkf.state.activeChatId, oldId);
   assert.equal(second.window.__mkf.state.messages[0].content, 'Keep this conversation');
+});
+
+test('API models screen lets users block a model from the local gateway', async () => {
+  const mounted = mount(new Map());
+  click(mounted, 'open-api-models');
+  await new Promise(setImmediate);
+  assert.match(mounted.element('#api-model-list').innerHTML, /provider-model/);
+  assert.match(mounted.element('#api-model-list').innerHTML, />On<\/b>/);
+
+  click(mounted, 'toggle-api-model', 'provider-model');
+  await new Promise(setImmediate);
+  assert.equal(mounted.window.__mkf.state.apiModels[0].enabled, false);
+  assert.match(mounted.element('#api-model-list').innerHTML, /Blocked/);
+  assert.ok(mounted.requests.some((request) => request.url === '/api/models/access' && request.options.method === 'POST'));
 });

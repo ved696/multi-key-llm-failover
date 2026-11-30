@@ -11,7 +11,8 @@
 
   const state = {
     keys: [], cooldownSeconds: 60, messages: [], conversations: [], activeChatId: '', streaming: false, controller: null, streamMsg: null,
-    drawer: false, historyOpen: false, mode: { t: 'list' }, testing: {}, results: {}, notes: [], now: Date.now(), analytics: [], range: '24h', analyticsView: false
+    drawer: false, historyOpen: false, apiModelsOpen: false, apiModels: [], apiModelsLoading: false, apiModelWarnings: [],
+    mode: { t: 'list' }, testing: {}, results: {}, notes: [], now: Date.now(), analytics: [], range: '24h', analyticsView: false
   };
 
   const KIND_TEXT = {
@@ -202,6 +203,76 @@
     }
     closeHistory();
     renderHeader();
+  }
+
+  function renderApiModels() {
+    const root = $('#api-model-list');
+    const warnings = $('#api-model-warnings');
+    warnings.innerHTML = state.apiModelWarnings.map((w) => '<li>' + esc(w) + '</li>').join('');
+    warnings.classList.toggle('hidden', !state.apiModelWarnings.length);
+    if (state.apiModelsLoading) {
+      root.innerHTML = '<p class="empty-history">Loading models from your server-side API keys…</p>';
+      return;
+    }
+    if (!state.apiModels.length) {
+      root.innerHTML = '<p class="empty-history">No server-side models yet. Add keys in <code>.env.local</code>, then refresh this list.</p>';
+      return;
+    }
+    root.innerHTML = state.apiModels.map((model) =>
+      '<div class="api-model-row' + (model.enabled ? '' : ' blocked') + '"><div class="api-model-info">' +
+      '<strong title="' + esc(model.id) + '">' + esc(model.id) + '</strong><span>' + esc(model.providers.join(', ')) + ' · ' + model.keyCount + ' key(s)</span></div>' +
+      '<button type="button" class="model-switch' + (model.enabled ? ' on' : '') + '" data-action="toggle-api-model" data-model="' + esc(model.id) + '" aria-pressed="' + model.enabled + '"' + (!model.available ? ' disabled title="No enabled server key currently provides this model"' : '') + '>' +
+      '<span></span><b>' + (model.enabled ? 'On' : 'Blocked') + '</b></button></div>').join('');
+  }
+
+  async function fetchApiModels(refresh) {
+    state.apiModelsLoading = true;
+    state.apiModelWarnings = [];
+    renderApiModels();
+    try {
+      const response = refresh
+        ? await fetch('/api/models/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        : await fetch('/api/models/access');
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load API models.');
+      state.apiModels = result.models || [];
+      state.apiModelWarnings = result.warnings || [];
+    } catch (err) {
+      state.apiModelWarnings = [err.message || 'Could not load API models.'];
+    } finally {
+      state.apiModelsLoading = false;
+      renderApiModels();
+    }
+  }
+
+  function openApiModels() {
+    state.apiModelsOpen = true;
+    $('#api-models-root').classList.remove('hidden');
+    fetchApiModels(false);
+  }
+
+  function closeApiModels() {
+    state.apiModelsOpen = false;
+    $('#api-models-root').classList.add('hidden');
+  }
+
+  async function toggleApiModel(button) {
+    const model = state.apiModels.find((item) => item.id === button.dataset.model);
+    if (!model || !model.available) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/models/access', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: model.id, enabled: !model.enabled })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not update model access.');
+      state.apiModels = result.models || [];
+      state.apiModelWarnings = [];
+    } catch (err) {
+      state.apiModelWarnings = [err.message || 'Could not update model access.'];
+    }
+    renderApiModels();
   }
 
   function updateMessage(m) {
@@ -671,6 +742,10 @@
   const actions = {
     analytics: () => toggleAnalytics(),
     'analytics-refresh': () => loadAnalytics(),
+    'open-api-models': () => openApiModels(),
+    'close-api-models': () => closeApiModels(),
+    'refresh-api-models': () => fetchApiModels(true),
+    'toggle-api-model': (el) => toggleApiModel(el),
     'open-history': () => openHistory(),
     'close-history': () => closeHistory(),
     'select-chat': (el) => selectConversation(el.dataset.id),
@@ -724,6 +799,7 @@
     if (el && actions[el.dataset.action]) { actions[el.dataset.action](el); return; }
     if (e.target.id === 'drawer-root') closeDrawer();
     if (e.target.id === 'history-root') closeHistory();
+    if (e.target.id === 'api-models-root') closeApiModels();
   });
   document.addEventListener('submit', (e) => {
     if (e.target.id === 'key-form') { e.preventDefault(); saveForm(); }
@@ -755,6 +831,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.drawer) closeDrawer();
     if (e.key === 'Escape' && state.historyOpen) closeHistory();
+    if (e.key === 'Escape' && state.apiModelsOpen) closeApiModels();
     if (e.target.id === 'input' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   $('#input').addEventListener('input', autosize);

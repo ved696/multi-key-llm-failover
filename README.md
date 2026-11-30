@@ -48,11 +48,11 @@ From the project folder, after you have made and saved your changes:
 git add .
 git commit -m "Describe the change"
 git push origin main
-git tag v1.3.5
-git push origin v1.3.5
+git tag v1.3.6
+git push origin v1.3.6
 ```
 
-Use the next unused version tag each time (for example, `v1.3.6` after `v1.3.5`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
+Use the next unused version tag each time (for example, `v1.3.7` after `v1.3.6`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
 
 - `MultiKeyFailover.exe` and `MultiKeyFailover-windows.zip` for Windows.
 - `MultiKeyFailover-linux-amd64.deb` for 64-bit Debian/Ubuntu Linux. Install it with `sudo apt install ./MultiKeyFailover-linux-amd64.deb`.
@@ -65,6 +65,8 @@ The workflow builds each platform on its own GitHub runner, runs the Python test
 The app exposes an OpenAI-compatible API at `http://127.0.0.1:8765/v1`. Create `.env.local` next to the app by copying `.env.example`, replace the provider key examples with your own, and set `LLM_GATEWAY_API_KEY` to a long private value. In the other app, use that URL as its OpenAI base URL and the gateway key as its API key. Use a model shown by `GET /v1/models`; use `auto` to let the pool try all enabled server-side keys in priority order. Chat requests support streaming and non-streaming replies. Streaming responses are buffered until one provider finishes so a mid-response failover never splices two answers. The endpoint is bound to this PC only, requires the gateway bearer key, and records request totals and estimated token usage in local analytics.
 
 Browser-added keys and conversations are kept in that browser's local storage and power the built-in chat. Keys in `.env.local` are server-side keys available to connected clients. Usage values are estimates when providers do not report token metadata.
+
+Open **API models** in the app to refresh the model catalog available to server-side keys in `.env.local`. Turn a model off to block it from `GET /v1/models` and reject gateway requests for that model; turn it back on to restore access. The catalog and block list are stored on this PC alongside analytics. Browser-added keys remain available to the built-in chat and are not exposed through the gateway.
 
 ## How failover works
 

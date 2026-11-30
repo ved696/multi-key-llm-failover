@@ -109,6 +109,27 @@ class ServerTests(unittest.TestCase):
         self.assertIn("chat.completion.chunk", stream)
         self.assertIn("[DONE]", stream)
 
+    def test_gateway_model_catalog_can_block_and_reenable_models(self):
+        headers = {"Authorization": "Bearer test-gateway-secret"}
+        refreshed = json.load(self.post("/api/models/refresh", {}))
+        self.assertIn("mock-ok", {m["id"] for m in refreshed["models"]})
+
+        blocked = json.load(self.post("/api/models/access", {"model": "mock-ok", "enabled": False}))
+        self.assertFalse(next(m for m in blocked["models"] if m["id"] == "mock-ok")["enabled"])
+        models = json.load(urllib.request.urlopen(urllib.request.Request(self.base + "/v1/models", headers=headers)))
+        self.assertNotIn("mock-ok", {m["id"] for m in models["data"]})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("/v1/chat/completions", {"model": "mock-ok", "messages": [{"role": "user", "content": "hi"}]}, headers)
+        self.assertEqual(ctx.exception.code, 404)
+
+        self.post("/api/models/access", {"model": "mock-ok", "enabled": True})
+        models = json.load(urllib.request.urlopen(urllib.request.Request(self.base + "/v1/models", headers=headers)))
+        self.assertIn("mock-ok", {m["id"] for m in models["data"]})
+        reply = json.load(self.post("/v1/chat/completions", {
+            "model": "mock-ok", "messages": [{"role": "user", "content": "use another model"}]
+        }, headers))
+        self.assertIn("Hello from", reply["choices"][0]["message"]["content"])
+
     def test_rejects_foreign_origin_wrong_host_and_bad_input(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.post("/api/chat", {"messages": [], "pool": []}, {"Origin": "https://evil.example"})
