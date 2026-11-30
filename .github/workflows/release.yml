@@ -1,4 +1,4 @@
-name: Build desktop releases
+name: Build and publish desktop installers
 on:
   push:
     tags: ["v*"]
@@ -25,15 +25,28 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m unittest discover -s tests -v
       - run: node --test tests/ui/lib.test.js tests/ui/chat-history.test.js
+      - name: Create macOS app icon
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/icon.iconset
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" assets/icon.png --out "assets/icon.iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z "$double" "$double" assets/icon.png --out "assets/icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns assets/icon.iconset -o assets/icon.icns
       - run: python build.py
-      - name: Package Windows downloads
+      - name: Build Windows installer
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          Copy-Item dist\MultiKeyFailover.exe .\MultiKeyFailover.exe
-          Copy-Item LICENSE .\MultiKeyFailover-license.txt
-          Compress-Archive -Path dist\MultiKeyFailover.exe,dist\.env.example,LICENSE -DestinationPath MultiKeyFailover-windows.zip
-      - name: Package Linux Debian installer
+          choco install innosetup --no-progress -y
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+      - name: Package Linux Debian application
         if: matrix.platform == 'linux'
         shell: bash
         run: |
@@ -44,16 +57,8 @@ jobs:
           install -D -m 0644 .env.example "$root/usr/share/doc/multi-key-llm-failover/env.example"
           install -D -m 0644 LICENSE "$root/usr/share/doc/multi-key-llm-failover/copyright"
           install -D -m 0644 assets/icon.png "$root/usr/share/icons/hicolor/256x256/apps/multi-key-llm-failover.png"
-          install -D -m 0644 /dev/stdin "$root/usr/share/applications/multi-key-llm-failover.desktop" <<'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=Multi-Key LLM Failover
-          Comment=Local chat app with automatic LLM key failover
-          Exec=/usr/bin/multikeyfailover
-          Icon=multi-key-llm-failover
-          Terminal=false
-          Categories=Network;Chat;
-          EOF
+          install -D -m 0644 assets/multi-key-llm-failover.desktop "$root/usr/share/applications/multi-key-llm-failover.desktop"
+          install -D -m 0644 assets/com.vedantjadhav.multikeyfailover.metainfo.xml "$root/usr/share/metainfo/com.vedantjadhav.multikeyfailover.metainfo.xml"
           install -D -m 0644 /dev/stdin "$root/DEBIAN/control" <<EOF
           Package: multi-key-llm-failover
           Version: ${version}
@@ -65,21 +70,33 @@ jobs:
            A desktop chat app and local usage tracker for multiple LLM providers.
           EOF
           dpkg-deb --root-owner-group --build "$root" MultiKeyFailover-linux-amd64.deb
-      - name: Package macOS download
+      - name: Package macOS app installer
         if: matrix.platform == 'macos'
+        shell: bash
         run: |
-          cp LICENSE dist/LICENSE
-          tar -czf MultiKeyFailover-macos.tar.gz -C dist MultiKeyFailover .env.example LICENSE
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p package-root/Applications
+          ditto "dist/Multi-Key LLM Failover.app" "package-root/Applications/Multi-Key LLM Failover.app"
+          pkgbuild \
+            --root package-root \
+            --identifier com.vedantjadhav.multikeyfailover \
+            --version "$version" \
+            --install-location / \
+            MultiKeyFailover-macos.pkg
+          mkdir -p dmg-root
+          ditto "dist/Multi-Key LLM Failover.app" "dmg-root/Multi-Key LLM Failover.app"
+          cp .env.example dmg-root/.env.example
+          hdiutil create -volname "Multi-Key LLM Failover" -srcfolder dmg-root -ov -format UDZO MultiKeyFailover-macos.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: MultiKeyFailover-${{ matrix.platform }}
           path: |
-            MultiKeyFailover.exe
-            MultiKeyFailover-license.txt
-            MultiKeyFailover-windows.zip
+            dist-installer/MultiKeyFailover-Setup-windows-x64.exe
             MultiKeyFailover-linux-amd64.deb
-            MultiKeyFailover-macos.tar.gz
-          if-no-files-found: ignore
+            MultiKeyFailover-macos.pkg
+            MultiKeyFailover-macos.dmg
+          if-no-files-found: error
 
   publish:
     needs: build

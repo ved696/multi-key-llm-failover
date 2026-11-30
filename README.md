@@ -4,9 +4,15 @@ An original local-first desktop app for chatting with several model providers, s
 
 Pure Python 3.9+ (standard library; `certifi` only for HTTPS certificates). No Node.js, no build step, and it packages into a single executable with PyInstaller.
 
-## Get the app (Windows)
+## Install the app
 
-Download [MultiKeyFailover-windows.zip](https://github.com/ved696/multi-key-llm-failover/releases/latest), extract it, and double-click **MultiKeyFailover.exe**. It opens in its own window; closing the window quits it. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
+Download the installer for your operating system from [the latest release](https://github.com/ved696/multi-key-llm-failover/releases/latest):
+
+- **Windows:** Run `MultiKeyFailover-Setup-windows-x64.exe`. It installs the app, adds it to the Start menu and Settings → Apps → Installed apps, and can optionally add a desktop shortcut. Windows may show a SmartScreen warning because the installer is not code-signed.
+- **macOS:** Open `MultiKeyFailover-macos.pkg` and follow the installer. The app is installed in `/Applications` and appears in Launchpad. Because the installer and app are not signed or notarized, macOS may require Control-click → Open for the installer and again for the app.
+- **Debian or Ubuntu Linux:** Install `MultiKeyFailover-linux-amd64.deb` by opening it in the Software app or running `sudo apt install ./MultiKeyFailover-linux-amd64.deb`. It registers the package and adds the app to the Applications menu. The app opens in your browser on Linux.
+
+Windows and macOS open the app in its own window; closing the window quits it. Your keys, chats, and usage data stay on this computer between launches.
 
 Your keys and chats stay saved between launches. Use **Chats** to reopen earlier conversations; **New chat** starts a separate thread without clearing them. If the app window cannot open (for example the Microsoft WebView2 runtime is missing), it opens in your browser instead and shows a **Quit** button.
 
@@ -35,10 +41,10 @@ PyInstaller builds for the OS it runs on, so build once per platform.
 
 ```bash
 pip install -r requirements-dev.txt
-python build.py          # Windows: dist/MultiKeyFailover.exe
+python build.py          # Windows: .exe; macOS: .app; Linux: executable
 ```
 
-The included GitHub workflow runs automated tests on pushes and pull requests. A version-tag push builds Windows, Linux, and macOS downloads.
+The included GitHub workflow runs automated tests on pushes and pull requests. A version-tag push builds installable packages for Windows, Linux, and macOS.
 
 ### Publish a GitHub release
 
@@ -52,13 +58,13 @@ git tag v1.3.7
 git push origin v1.3.7
 ```
 
-Use the next unused version tag each time (for example, `v1.3.8` after `v1.3.7`). Pushing the tag starts GitHub Actions. Once its **Build desktop releases** run succeeds, GitHub automatically publishes these files on the Releases page:
+Use the next unused version tag each time (for example, `v1.3.8` after `v1.3.7`). Pushing the tag starts GitHub Actions. Once its **Build and publish desktop installers** run succeeds, GitHub automatically publishes these files on the Releases page:
 
-- `MultiKeyFailover.exe` and `MultiKeyFailover-windows.zip` for Windows.
-- `MultiKeyFailover-linux-amd64.deb` for 64-bit Debian/Ubuntu Linux. Install it with `sudo apt install ./MultiKeyFailover-linux-amd64.deb`.
-- `MultiKeyFailover-macos.tar.gz` for macOS. Extract it and run the included `MultiKeyFailover` executable; it opens the app in your browser.
+- `MultiKeyFailover-Setup-windows-x64.exe` installs the app and registers it in Windows Installed apps.
+- `MultiKeyFailover-linux-amd64.deb` installs the app and adds it to the Linux Applications menu.
+- `MultiKeyFailover-macos.pkg` installs the app in `/Applications`; `MultiKeyFailover-macos.dmg` is a drag-to-Applications option.
 
-The workflow builds each platform on its own GitHub runner, runs the Python test suite, and attaches the downloads to the tagged GitHub Release. No manual artifact download or release attachment is needed.
+The workflow builds each platform on its own GitHub runner, runs the Python test suite, creates native installers, and attaches the downloads to the tagged GitHub Release. No manual artifact download or release attachment is needed.
 
 ## Connect another app through the local API
 

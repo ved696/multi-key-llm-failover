@@ -1,10 +1,11 @@
-"""Builds the downloadable app for the OS you run this on (PyInstaller cannot cross-compile).
+"""Builds the desktop app for the OS you run this on (PyInstaller cannot cross-compile).
 
     pip install -r requirements-dev.txt
     python build.py
 
 Windows: dist/MultiKeyFailover.exe, a windowed app (own window, no console, own icon).
-Other systems: dist/MultiKeyFailover, which opens in your browser.
+macOS: dist/MultiKeyFailover.app, a native app bundle.
+Linux: dist/MultiKeyFailover, launched from the installed Applications menu.
 """
 from __future__ import annotations
 
@@ -25,23 +26,31 @@ def main() -> int:
         return 1
 
     windows = sys.platform == "win32"
+    app_name = "MultiKeyFailover" if windows or sys.platform != "darwin" else "Multi-Key LLM Failover"
     cmd = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
-        "--name", "MultiKeyFailover",
+        "--name", app_name,
         "--add-data", f"{ROOT / 'mkf' / 'static'}{os.pathsep}mkf/static",   # the app's screens
         "--collect-data", "certifi",                                         # CA bundle for HTTPS to providers
     ]
     if windows:
         cmd += ["--windowed", "--collect-all", "webview", "--icon", str(ROOT / "assets" / "icon.ico")]
+    elif sys.platform == "darwin":
+        cmd += ["--windowed", "--collect-all", "webview", "--osx-bundle-identifier", "com.vedantjadhav.multikeyfailover"]
+        mac_icon = ROOT / "assets" / "icon.icns"
+        if mac_icon.exists():
+            cmd += ["--icon", str(mac_icon)]
     else:
-        cmd += ["--exclude-module", "webview"]   # no native window outside Windows: browser mode
+        cmd += ["--exclude-module", "webview"]   # browser window launched from the Linux app menu
     cmd.append(str(ROOT / "app.py"))
     subprocess.check_call(cmd, cwd=ROOT)
 
     dist = ROOT / "dist"
     shutil.copy(ROOT / ".env.example", dist / ".env.example")
-    exe = dist / ("MultiKeyFailover.exe" if windows else "MultiKeyFailover")
-    print(f"\nBuilt {exe}\nOptional server-side keys go in .env.local next to the app (see .env.example).")
+    artifact = dist / "MultiKeyFailover.exe" if windows else (
+        dist / "Multi-Key LLM Failover.app" if sys.platform == "darwin" else dist / "MultiKeyFailover"
+    )
+    print(f"\nBuilt {artifact}\nOptional server-side keys can be configured in .env.local (see .env.example).")
     return 0
 
 

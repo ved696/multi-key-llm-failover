@@ -1,2 +1,2 @@
 certifi>=2024.2.2
-pywebview>=5.0; sys_platform == "win32"
+pywebview>=5.0; sys_platform == "win32" or sys_platform == "darwin"

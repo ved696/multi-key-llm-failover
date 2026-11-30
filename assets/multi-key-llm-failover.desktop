@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Multi-Key LLM Failover
+Comment=Local chat app with automatic LLM key failover
+Exec=/usr/bin/multikeyfailover
+Icon=multi-key-llm-failover
+Terminal=false
+Categories=Network;Chat;Utility;
+StartupNotify=true
+StartupWMClass=Multi-Key LLM Failover

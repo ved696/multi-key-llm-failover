@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.vedantjadhav.multikeyfailover</id>
+  <name>Multi-Key LLM Failover</name>
+  <summary>Chat across LLM providers with automatic API key failover</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer_name>Vedant Jadhav</developer_name>
+  <description>
+    <p>A local desktop chat app with automatic provider failover and private usage tracking.</p>
+  </description>
+  <launchable type="desktop-id">multi-key-llm-failover.desktop</launchable>
+  <url type="homepage">https://github.com/ved696/multi-key-llm-failover</url>
+  <provides>
+    <binary>multikeyfailover</binary>
+  </provides>
+</component>
